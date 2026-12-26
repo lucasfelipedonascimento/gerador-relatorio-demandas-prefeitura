@@ -131,7 +131,7 @@ def _sem_quebra_de_linha(row):
     trPr.append(OxmlElement("w:cantSplit"))
 
 
-def _tabela_fotos(doc, ancora, fotos):
+def _tabela_fotos(doc, ancora, fotos, legendas):
     n = len(fotos)
     colunas = 1 if n == 1 else 2
     linhas = (n + colunas - 1) // colunas
@@ -153,6 +153,13 @@ def _tabela_fotos(doc, ancora, fotos):
         par.paragraph_format.space_after = Pt(6)
         lw, lh = _ajustar(w, h, *caixa)
         par.add_run().add_picture(io.BytesIO(dados), width=lw, height=lh)
+        if i < len(legendas) and legendas[i]:
+            par.paragraph_format.space_after = Pt(2)
+            leg = cel.add_paragraph()
+            leg.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            leg.paragraph_format.space_before = Pt(0)
+            leg.paragraph_format.space_after = Pt(8)
+            leg.add_run(legendas[i]).font.size = Pt(9)
 
     for row in tbl.rows:
         _sem_quebra_de_linha(row)
@@ -167,13 +174,28 @@ def _tabela_fotos(doc, ancora, fotos):
 # --------------------------------------------------------------------------
 # Principal
 # --------------------------------------------------------------------------
-def gerar_docx(dados: dict, fotos: list, print_app=None) -> bytes:
+def _solicitante_cidadao(doc):
+    """O modelo traz "Conselheiro de Participação Popular - {{região}}"; troca por cidadão."""
+    for par in doc.paragraphs:
+        if par.text.startswith("Solicitante"):
+            rotulo, *resto = par.runs
+            rotulo.text = "Solicitante"
+            for r in resto:
+                r.text = ""
+            resto[0].text = ": Cidadão(ã)"
+            return
+
+
+def gerar_docx(dados: dict, fotos: list, print_app=None, legendas=()) -> bytes:
     """
     dados     : dict já validado (regiao, nome, cpf, ...)
     fotos     : lista de (bytes_jpeg, w_px, h_px)  - obrigatório (>=1)
     print_app : (bytes_jpeg, w_px, h_px) ou None
+    legendas  : texto sob cada foto, na mesma ordem (opcional)
     """
     doc = Document(MODELO)
+    if dados.get("solicitante") == "cidadao":
+        _solicitante_cidadao(doc)
 
     # 1) Textos -------------------------------------------------------------
     for par in list(doc.paragraphs):
@@ -185,7 +207,7 @@ def gerar_docx(dados: dict, fotos: list, print_app=None) -> bytes:
     par_fotos = _paragrafo_com_marcador_imagem(doc, "demandaImagens")
     if par_fotos is not None:
         _limpar_imagem_modelo(doc, par_fotos)
-        _tabela_fotos(doc, par_fotos, fotos)
+        _tabela_fotos(doc, par_fotos, fotos, legendas)
         _remover(par_fotos)
 
     # 3) Print do aplicativo (opcional) --------------------------------------

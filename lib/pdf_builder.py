@@ -80,6 +80,10 @@ def docx_para_pdf(docx_bytes: bytes, titulo: str = "Solicitação") -> bytes:
     )
     estilo_centro = ParagraphStyle("centro", parent=estilo, alignment=TA_CENTER)
 
+    estilo_legenda = ParagraphStyle(
+        "legenda", parent=estilo_centro, fontSize=9, leading=11, spaceBefore=2, spaceAfter=0
+    )
+
     sec = doc.sections[0]
     saida = io.BytesIO()
     pdf = SimpleDocTemplate(
@@ -121,6 +125,9 @@ def docx_para_pdf(docx_bytes: bytes, titulo: str = "Solicitação") -> bytes:
                     conteudo = []
                     for p in cel.paragraphs:
                         conteudo.extend(_imagens_do_paragrafo(doc, p))
+                        legenda = _marcacao(p)
+                        if legenda.strip():
+                            conteudo.append(Paragraph(legenda, estilo_legenda))
                     linha.append(conteudo or "")
                 dados.append(linha)
                 if larguras is None:

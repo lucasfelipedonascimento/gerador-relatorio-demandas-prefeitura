@@ -1,17 +1,28 @@
-# Gerador de Solicitação – Conselho Popular
+# Rua em Dia
 
-Formulário web que preenche o modelo `.docx` e devolve **Word + PDF** para download.
-Sem banco de dados: tudo é gerado em memória e entregue na resposta.
+Aplicativo web (PWA) em que qualquer pessoa prende o celular no carro, percorre a rua e gera o
+documento de solicitação à prefeitura de João Pessoa, em **Word + PDF**, com fotos e endereços.
+
+- A câmera é analisada **no próprio celular** (buraco, lixo, entulho, mato alto); bueiro e
+  iluminação são marcados à mão.
+- Rua, número próximo, bairro e CEP vêm do GPS e de uma base do IBGE guardada no aparelho.
+- Fotos e mapeamentos ficam só no celular (IndexedDB). O servidor não guarda nada.
+- Depois do primeiro uso, o mapeamento funciona sem internet. Gerar o documento precisa dela.
+- Também dá para preencher o formulário sem mapear, com fotos da galeria.
 
 ## Estrutura
 ```
-api/gerar.py        função serverless (Flask) – POST /api/gerar
-lib/validators.py   validação (CPF, CEP, telefone…) e formatação
-lib/docx_builder.py preenche o modelo e insere as fotos
-lib/pdf_builder.py  gera o PDF lendo o .docx já preenchido
-assets/             modelo .docx + fontes Carlito (equivalente ao Calibri)
-public/index.html   formulário (máscaras, ViaCEP, compressão de fotos)
-dev.py              servidor local
+api/gerar.py          função serverless (Flask): POST /api/gerar
+lib/                  validação, modelo .docx e PDF
+assets/               modelo .docx + fontes Carlito (equivalente ao Calibri)
+public/index.html     entrada do app
+public/js/telas/      início/instalação, mapeamento, revisão e documento
+public/js/            IA (worker), endereços, banco local, mapa
+public/sw.js          modo offline
+public/modelos/       modelos de IA (origem e licenças no LEIAME.md)
+public/dados/         endereços de João Pessoa
+scripts/              gerar_enderecos.py (refaz a base de endereços)
+dev.py                servidor local
 vercel.json
 ```
 
@@ -22,20 +33,38 @@ pip install -r requirements.txt
 python dev.py          # http://localhost:5000
 ```
 
+Para testar no celular, na mesma rede Wi-Fi (câmera e GPS exigem HTTPS):
+```bash
+pip install -r requirements-dev.txt
+python dev.py --celular
+```
+O navegador avisa sobre o certificado temporário; é preciso aceitar. A instalação como app e o
+modo sem internet só funcionam com certificado válido (na Vercel).
+
 ## Publicar na Vercel
 ```bash
 npm i -g vercel
-vercel            # primeira vez (preview)
+vercel            # primeira vez (preview): confira antes de publicar
 vercel --prod
 ```
-Ou envie a pasta para o GitHub e importe o repositório em vercel.com/new (sem configurar build).
+A pasta `public/` é servida como arquivos estáticos (os modelos de IA passam do limite de
+resposta da função). Os cabeçalhos COOP/COEP do `vercel.json` liberam a IA em várias threads.
 
-## Alterando o modelo
-Edite `assets/Modelo-DOC-Solicitacao-Prefeitura.docx` mantendo os marcadores `{{...}}`
-(mapeados em `CAMPOS` no `lib/docx_builder.py`) e os dois marcadores de imagem
-`{{#picture demandaImagens}}` / `{{#picture solicitacaoPrint}}` (texto alternativo da imagem).
-Para adicionar outra região, inclua-a no `<select>` do `index.html` e em `REGIOES_PERMITIDAS` (`lib/validators.py`).
+## Ao alterar
+- **Modelo do documento:** edite `assets/Modelo-DOC-Solicitacao-Prefeitura.docx` mantendo os
+  marcadores `{{...}}` (mapeados em `CAMPOS`, em `lib/docx_builder.py`) e os dois marcadores de
+  imagem `{{#picture demandaImagens}}` / `{{#picture solicitacaoPrint}}`.
+- **Regiões do Conselho Popular:** são 14. A lista fica em `REGIOES_PERMITIDAS`
+  (`lib/validators.py`) e em `REGIOES` (`public/js/telas/documento.js`).
+- **Modelos, endereços, fontes ou bibliotecas:** aumente o número de `PESADOS` em `public/sw.js`,
+  senão quem já usou o app continua com os arquivos antigos.
+- **Arquivo novo em `public/js`:** acrescente em `CASCA`, no `public/sw.js`.
 
-## Limites da Vercel (já tratados)
-- Corpo da requisição/resposta ≤ 4,5 MB → as fotos são reduzidas no navegador e reotimizadas no servidor; máx. 10 fotos.
-- Não há Word/LibreOffice na Vercel → o PDF é montado com ReportLab a partir do conteúdo do .docx.
+## Limites conhecidos
+- Com o app fora da tela, o navegador para a câmera. O botão flutuante fica para um futuro
+  aplicativo Android.
+- A IA erra: confira as fotos antes de gerar o documento. Mato alto ainda não foi validado.
+- Os endereços cobrem só João Pessoa.
+- A licença do `buraco.onnx` precisa ser resolvida antes de um contrato (ver `public/modelos/LEIAME.md`).
+- A Vercel limita requisição e resposta a 4,5 MB: cada documento leva até 10 fotos, e o plano
+  gratuito (Hobby) não permite uso comercial.

@@ -1,7 +1,9 @@
 """Validação e formatação dos campos do formulário (lado servidor)."""
 import re
 
-REGIOES_PERMITIDAS = {"4ª Região"}
+REGIOES_PERMITIDAS = {f"{n}ª Região" for n in range(1, 15)}  # 14 regiões de João Pessoa
+SOLICITANTES = {"conselheiro", "cidadao"}
+MAX_LEGENDA = 160
 
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
@@ -49,8 +51,15 @@ def validar_formulario(form) -> tuple[dict, dict]:
     erros: dict[str, str] = {}
     dados: dict[str, str] = {}
 
+    solicitante = form.get("solicitante") or "conselheiro"
+    if solicitante not in SOLICITANTES:
+        erros["solicitante"] = "Informe quem está solicitando."
+    dados["solicitante"] = solicitante
+
     regiao = limpar_texto(form.get("regiao", ""))
-    if regiao not in REGIOES_PERMITIDAS:
+    if solicitante == "cidadao":
+        regiao = ""  # só o conselheiro responde por uma região
+    elif regiao not in REGIOES_PERMITIDAS:
         erros["regiao"] = "Selecione a região do Conselho Popular."
     dados["regiao"] = regiao
 
@@ -103,3 +112,9 @@ def validar_formulario(form) -> tuple[dict, dict]:
     dados["protocolo"] = protocolo
 
     return dados, erros
+
+
+def limpar_legendas(legendas: list[str], total: int) -> list[str]:
+    """Uma legenda por foto (vazia quando não enviada), na mesma ordem."""
+    limpas = [limpar_texto(x)[:MAX_LEGENDA] for x in legendas[:total]]
+    return limpas + [""] * (total - len(limpas))

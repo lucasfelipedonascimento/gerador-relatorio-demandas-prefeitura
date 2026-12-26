@@ -4,6 +4,7 @@ Sem banco e sem armazenamento: tudo é gerado em memória e devolvido na respost
 """
 
 import base64
+import mimetypes
 import os
 import re
 import sys
@@ -16,10 +17,23 @@ from flask import Flask, jsonify, request, send_from_directory  # noqa: E402
 
 from lib.docx_builder import gerar_docx, preparar_imagem  # noqa: E402
 from lib.pdf_builder import docx_para_pdf  # noqa: E402
-from lib.validators import validar_formulario  # noqa: E402
+from lib.validators import limpar_legendas, validar_formulario  # noqa: E402
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 5 * 1024 * 1024  # Limite de 5 MB
+
+mimetypes.add_type("application/manifest+json", ".webmanifest")
+mimetypes.add_type("text/javascript", ".mjs")
+mimetypes.add_type("application/wasm", ".wasm")
+
+
+# Liberam o uso de várias threads pela IA no navegador (na Vercel: vercel.json)
+@app.after_request
+def _isolamento(resp):
+  resp.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+  resp.headers["Cross-Origin-Embedder-Policy"] = "require-corp"
+  return resp
+
 
 MAX_FOTOS = 10
 LIMITE_RESPOSTA = 3_200_000  # bytes
@@ -78,9 +92,10 @@ def _muito_grande(_):
 def gerar():
   dados, erros = validar_formulario(request.form)
 
-  fotos_raw = [
-      b for b in (_arquivo_enviado(f) for f in request.files.getlist("fotos")) if b
-  ]
+  enviadas = [_arquivo_enviado(f) for f in request.files.getlist("fotos")]
+  legendas = limpar_legendas(request.form.getlist("legendas"), len(enviadas))
+  legendas = [t for b, t in zip(enviadas, legendas) if b]
+  fotos_raw = [b for b in enviadas if b]
   if not fotos_raw:
     erros["fotos"] = "Envie ao menos uma foto da demanda."
   elif len(fotos_raw) > MAX_FOTOS:
@@ -97,7 +112,7 @@ def gerar():
       print_app = (
           preparar_imagem(print_raw, max_px, qualidade) if print_raw else None
       )
-      docx_bytes = gerar_docx(dados, fotos, print_app)
+      docx_bytes = gerar_docx(dados, fotos, print_app, legendas)
       pdf_bytes = docx_para_pdf(docx_bytes, f"Solicitação - {dados['nome']}")
       resultado = (docx_bytes, pdf_bytes)
       if len(docx_bytes) + len(pdf_bytes) <= LIMITE_RESPOSTA:
