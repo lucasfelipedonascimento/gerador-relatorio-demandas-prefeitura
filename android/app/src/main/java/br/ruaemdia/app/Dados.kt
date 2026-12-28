@@ -1,0 +1,170 @@
+package br.ruaemdia.app
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.util.AtomicFile
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sqrt
+
+val TIPOS = linkedMapOf(
+    "buraco" to "Buraco",
+    "lixo" to "Lixo",
+    "entulho" to "Entulho",
+    "mato" to "Mato alto",
+    "bueiro" to "Bueiro",
+    "iluminacao" to "Iluminação",
+)
+
+fun metros(aLat: Double, aLon: Double, bLat: Double, bLon: Double): Double {
+    val x = (aLon - bLon) * cos(Math.toRadians(aLat))
+    return hypot(aLat - bLat, x) * 111195
+}
+
+data class Endereco(val rua: String, val numero: Int, val bairro: String, val cep: String) {
+    val cepFormatado get() = if (cep.length == 8) "${cep.take(5)}-${cep.drop(5)}" else cep
+}
+
+/** GPS -> rua, bairro e CEP, sem internet. Base: CNEFE / Censo 2022 (IBGE), a mesma do PWA. */
+class Enderecos(context: Context) {
+    private val meta = JSONObject(context.assets.open("enderecos.json").bufferedReader().use { it.readText() })
+    private val ruas = meta.getJSONArray("ruas")
+    private val lat0 = meta.getInt("lat0")
+    private val lon0 = meta.getInt("lon0")
+
+    // blocos de 4 números de 16 bits sem sinal: latitude, longitude, rua, número
+    private val p: CharArray = context.assets.open("enderecos.bin").use { it.readBytes() }.let { bytes ->
+        val c = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asCharBuffer()
+        CharArray(c.remaining()).also { c.get(it) }
+    }
+
+    fun buscar(lat: Double, lon: Double): Endereco? {
+        val la = lat * 1e5 - lat0
+        val lo = lon * 1e5 - lon0
+        val cos = cos(Math.toRadians(lat))
+        val faixa = RAIO_MAX / METROS_POR_UNIDADE
+        val n = p.size / 4
+
+        var a = 0
+        var b = n // busca binária: primeiro ponto dentro da faixa de latitude
+        while (a < b) {
+            val m = (a + b) / 2
+            if (p[m * 4].code < la - faixa) a = m + 1 else b = m
+        }
+        var melhor = -1
+        var menor = Double.MAX_VALUE
+        var i = a
+        while (i < n && p[i * 4].code <= la + faixa) {
+            val dx = (p[i * 4 + 1].code - lo) * cos
+            val dy = p[i * 4].code - la
+            val d = dx * dx + dy * dy
+            if (d < menor) {
+                menor = d
+                melhor = i
+            }
+            i++
+        }
+        val distancia = sqrt(menor) * METROS_POR_UNIDADE
+        if (melhor < 0 || distancia > RAIO_MAX) return null
+        val r = ruas.getJSONArray(p[melhor * 4 + 2].code)
+        val numero = if (distancia <= RAIO_NUMERO) p[melhor * 4 + 3].code else 0
+        return Endereco(r.getString(0), numero, r.getString(2), r.getString(1))
+    }
+
+    private companion object {
+        const val RAIO_MAX = 150.0
+        const val RAIO_NUMERO = 40.0
+        const val METROS_POR_UNIDADE = 1.11195
+    }
+}
+
+data class Registro(
+    val id: String,
+    val tipo: String,
+    var conf: Float,
+    val t: Long,
+    val lat: Double?,
+    val lon: Double?,
+    val endereco: Endereco?,
+    val origem: String,
+) {
+    fun foto(context: Context) = File(context.filesDir, "fotos/$id.jpg")
+}
+
+fun diaDe(t: Long): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(t))
+
+/** Lista guardada no aparelho: um JSON e uma foto por registro. */
+object Registros {
+    private var lista: MutableList<Registro>? = null
+
+    private fun arquivo(context: Context) = AtomicFile(File(context.filesDir, "registros.json"))
+
+    @Synchronized
+    fun todos(context: Context): List<Registro> = carregar(context).toList()
+
+    private fun carregar(context: Context): MutableList<Registro> = lista ?: run {
+        val lida = mutableListOf<Registro>()
+        val f = arquivo(context)
+        if (f.baseFile.exists()) {
+            val a = JSONArray(String(f.readFully()))
+            for (i in 0 until a.length()) lida.add(deJson(a.getJSONObject(i)))
+        }
+        lida.also { lista = it }
+    }
+
+    /** Grava um registro novo ou atualiza o que já existe; a foto é opcional na atualização. */
+    @Synchronized
+    fun salvar(context: Context, registro: Registro, foto: Bitmap) {
+        val destino = registro.foto(context)
+        destino.parentFile?.mkdirs()
+        destino.outputStream().use { foto.compress(Bitmap.CompressFormat.JPEG, 75, it) }
+        val l = carregar(context)
+        if (l.none { it.id == registro.id }) l.add(registro)
+        gravar(context, l)
+    }
+
+    @Synchronized
+    fun apagarTudo(context: Context) {
+        File(context.filesDir, "fotos").deleteRecursively()
+        lista = mutableListOf()
+        gravar(context, emptyList())
+    }
+
+    private fun gravar(context: Context, l: List<Registro>) {
+        val texto = JSONArray(l.map { paraJson(it) }).toString()
+        val f = arquivo(context)
+        val saida = f.startWrite()
+        try {
+            saida.write(texto.toByteArray())
+            f.finishWrite(saida)
+        } catch (e: Exception) {
+            f.failWrite(saida)
+            throw e
+        }
+    }
+
+    private fun paraJson(r: Registro) = JSONObject()
+        .put("id", r.id).put("tipo", r.tipo).put("conf", r.conf.toDouble()).put("t", r.t)
+        .put("lat", r.lat).put("lon", r.lon).put("origem", r.origem)
+        .put("endereco", r.endereco?.let {
+            JSONObject().put("rua", it.rua).put("numero", it.numero).put("bairro", it.bairro).put("cep", it.cep)
+        })
+
+    private fun deJson(o: JSONObject) = Registro(
+        o.getString("id"), o.getString("tipo"), o.getDouble("conf").toFloat(), o.getLong("t"),
+        if (o.has("lat")) o.getDouble("lat") else null,
+        if (o.has("lon")) o.getDouble("lon") else null,
+        o.optJSONObject("endereco")?.let {
+            Endereco(it.getString("rua"), it.getInt("numero"), it.getString("bairro"), it.getString("cep"))
+        },
+        o.getString("origem"),
+    )
+}
