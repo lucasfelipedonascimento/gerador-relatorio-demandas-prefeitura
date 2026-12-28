@@ -1,0 +1,60 @@
+import { NativeModule, requireNativeModule, requireNativeView } from 'expo';
+import type { ViewProps } from 'react-native';
+
+export type Estado = {
+  rodando: boolean;
+  situacao: string;
+  rua: string | null;
+  analises: number;
+  foraDaTela: number;
+  msUltima: number;
+  temperatura: number | null;
+  pausado: boolean;
+  gpsBom: boolean;
+  problemas: number;
+  bairro: string | null;
+  cep: string | null;
+  destaque: { tipo: string; proporcao: number; caixa: [number, number, number, number] | null } | null;
+};
+
+export type Registro = {
+  id: string;
+  tipo: string;
+  confianca: number;
+  quando: number;
+  lat: number | null;
+  lon: number | null;
+  rua: string;
+  numero: number;
+  bairro: string;
+  cep: string;
+  manual: boolean;
+  obs: string;
+  incluir: boolean;
+  foto: string;
+};
+
+export type Correcao = Partial<Pick<Registro, 'tipo' | 'obs' | 'incluir' | 'lat' | 'lon' | 'rua' | 'numero' | 'bairro' | 'cep'>>;
+
+declare class MapeamentoModule extends NativeModule {
+  podeSobrepor(): boolean;
+  abrirAjustesDeSobreposicao(): void;
+  iniciar(): Promise<void>;
+  encerrar(): void;
+  estado(): Promise<Estado>;
+  registros(): Promise<Registro[]>;
+  atualizarRegistro(id: string, correcao: Correcao): Promise<void>;
+  apagarRegistro(id: string): Promise<void>;
+  apagarRegistros(): Promise<void>;
+  borrarAreas(id: string, areas: number[][]): Promise<void>;
+  borrarRostos(uri: string): Promise<string>;
+  pausar(valor: boolean): void;
+  marcar(tipo: string): void;
+  percurso(dia: string): Promise<[number, number][][]>;
+  enderecoEm(lat: number, lon: number): Promise<{ rua: string; numero: number; bairro: string; cep: string } | null>;
+}
+
+export default requireNativeModule<MapeamentoModule>('Mapeamento');
+
+/** A câmera do mapeamento em tela cheia. Só mostra imagem com o serviço ligado. */
+export const Visor = requireNativeView<ViewProps>('Mapeamento');

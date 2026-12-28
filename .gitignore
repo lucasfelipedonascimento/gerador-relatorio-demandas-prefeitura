@@ -3,3 +3,9 @@ __pycache__/
 .venv/
 .vercel/
 saida_teste/
+# Android
+/android/.gradle/
+/android/.kotlin/
+/android/build/
+/android/app/build/
+/android/local.properties

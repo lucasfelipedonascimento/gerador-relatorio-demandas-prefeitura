@@ -1,0 +1,42 @@
+{
+  "expo": {
+    "name": "Rua em Dia",
+    "slug": "rua-em-dia",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "android": {
+      "package": "br.ruaemdia.app",
+      "allowBackup": false,
+      "predictiveBackGestureEnabled": false,
+      "adaptiveIcon": {
+        "backgroundColor": "#1546D6",
+        "foregroundImage": "./assets/android-icon-foreground.png"
+      }
+    },
+    "plugins": [
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "minSdkVersion": 26
+          }
+        }
+      ],
+      "expo-sharing",
+      "expo-font",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/android-icon-foreground.png",
+          "backgroundColor": "#1546D6",
+          "imageWidth": 220
+        }
+      ]
+    ],
+    "platforms": [
+      "android"
+    ]
+  }
+}

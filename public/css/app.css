@@ -125,6 +125,8 @@ input[type=checkbox]{width:25px;height:25px;margin:0;accent-color:var(--azul);fl
 .ocorrencia p{margin-top:2px;font-size:15px;color:var(--suave)}
 .ocorrencia .meio{flex:1;min-width:0}
 .ligacao{margin-left:-8px;min-height:44px;padding:0 8px;border:0;background:transparent;color:var(--azul);font-weight:600;font-size:15px}
+.borrar{display:block;max-width:100%;max-height:55dvh;margin:12px auto;border-radius:12px;touch-action:none}
+dialog>.botao{width:100%;margin-top:8px}
 
 /* formulários */
 .campo{display:flex;flex-direction:column;gap:6px;min-width:0}

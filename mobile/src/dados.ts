@@ -1,0 +1,118 @@
+import type { Registro } from '../modules/mapeamento';
+
+// Mesmas regras e textos do PWA (public/js).
+
+export const TIPOS: Record<string, { nome: string; curto: string; experimental?: boolean }> = {
+  buraco: { nome: 'Buraco na via', curto: 'Buraco' },
+  rachadura: { nome: 'Rachadura no asfalto', curto: 'Rachadura', experimental: true },
+  lixo: { nome: 'Lixo acumulado', curto: 'Lixo' },
+  entulho: { nome: 'Entulho descartado', curto: 'Entulho' },
+  mato: { nome: 'Mato alto', curto: 'Mato alto' },
+  bueiro: { nome: 'Bueiro aberto ou danificado', curto: 'Bueiro' },
+  iluminacao: { nome: 'Iluminação pública com defeito', curto: 'Iluminação' },
+  faixa: { nome: 'Faixa de pedestre apagada', curto: 'Faixa apagada', experimental: true },
+  lombada: { nome: 'Lombada com pintura apagada', curto: 'Lombada apagada' },
+  semaforo: { nome: 'Pedido de instalação de semáforo', curto: 'Novo semáforo' },
+  sinalizacao: { nome: 'Pedido de sinalização (placa, faixa ou lombada)', curto: 'Nova sinalização' },
+  pichacao: { nome: 'Pichação', curto: 'Pichação', experimental: true },
+  placa: { nome: 'Placa de trânsito danificada', curto: 'Placa danificada', experimental: true },
+};
+
+export const MAX_FOTOS = 10;
+export const SEM_BAIRRO = 'Sem bairro';
+
+export const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`;
+export const digitos = (v: string) => v.replace(/\D/g, '');
+export const formatarCep = (v: string) => digitos(v).slice(0, 8).replace(/^(\d{5})(\d)/, '$1-$2');
+
+const dois = (n: number) => String(n).padStart(2, '0');
+export const diaDe = (t: number) => {
+  const d = new Date(t);
+  return `${d.getFullYear()}-${dois(d.getMonth() + 1)}-${dois(d.getDate())}`;
+};
+export const textoDia = (dia: string) => dia.split('-').reverse().join('/');
+const data = (t: number) => textoDia(diaDe(t));
+export const dataCurta = (t: number) => {
+  const d = new Date(t);
+  return `${dois(d.getDate())}/${dois(d.getMonth() + 1)} ${dois(d.getHours())}:${dois(d.getMinutes())}`;
+};
+
+export const bairroDe = (r: Registro) => r.bairro || SEM_BAIRRO;
+
+export type Grupo = { chave: string; dia: string; bairro: string; itens: Registro[] };
+
+/** Um grupo por dia e bairro, do mais recente para o mais antigo. */
+export function agrupar(registros: Registro[]): Grupo[] {
+  const grupos = new Map<string, Grupo>();
+  for (const r of registros) {
+    const dia = diaDe(r.quando);
+    const bairro = bairroDe(r);
+    const chave = `${dia}|${bairro}`;
+    const g = grupos.get(chave) ?? { chave, dia, bairro, itens: [] };
+    g.itens.push(r);
+    grupos.set(chave, g);
+  }
+  return [...grupos.values()].sort((a, b) => b.dia.localeCompare(a.dia) || a.bairro.localeCompare(b.bairro));
+}
+
+/** Junta os registros da mesma rua, na ordem em que cada rua aparece. */
+export function porRua(itens: Registro[]) {
+  const ruas = new Map<string, Registro[]>();
+  for (const r of itens) {
+    const chave = semAcento(`${r.rua}|${r.bairro}`);
+    ruas.set(chave, [...(ruas.get(chave) ?? []), r]);
+  }
+  return [...ruas.values()];
+}
+
+/** Um bloco por rua (nome, CEP e bairro) com os problemas em tópicos. */
+export function textoDemanda(abertura: string, itens: Registro[]) {
+  let foto = 0; // mesma numeração das legendas
+  const blocos = porRua(itens).map((grupo) => {
+    // o IBGE não tem acentos: se algum registro já veio com a grafia correta, usa essa
+    const e = grupo.find((r) => /[^\x00-\x7f]/.test(r.rua || '')) ?? grupo[0];
+    const ceps = [...new Set(grupo.map((r) => r.cep).filter(Boolean))].map(formatarCep);
+    const titulo = [e.rua || 'Local sem rua identificada', ceps.length && `${ceps.length > 1 ? 'CEPs' : 'CEP'} ${ceps.join(' e ')}`, e.bairro]
+      .filter(Boolean).join(', ');
+    const topicos = grupo.map((r) => {
+      const coordenadas = r.lat !== null && r.lon !== null ? `coordenadas ${r.lat.toFixed(5)}, ${r.lon.toFixed(5)}` : 'local não informado';
+      const onde = !r.rua ? `, ${coordenadas}` : r.numero ? `, próximo ao nº ${r.numero}` : '';
+      return `- ${TIPOS[r.tipo].nome}${onde} (${data(r.quando)}, foto ${++foto}).${r.obs ? ` Obs.: ${r.obs}` : ''}`;
+    });
+    return [titulo, ...topicos].join('\n');
+  });
+  return [abertura.trim(), ...blocos].join('\n\n');
+}
+
+export const legenda = (r: Registro, i: number) =>
+  `Foto ${i + 1}: ${TIPOS[r.tipo].nome}${r.rua ? `. ${r.rua}${r.numero ? `, nº ${r.numero}` : ''}` : ''}`.slice(0, 160);
+
+type ViaCep = { logradouro: string; bairro: string; localidade: string; uf: string; erro?: boolean };
+const consultas = new Map<string, Promise<ViaCep | null>>();
+
+export function consultarCep(cep: string) {
+  let consulta = consultas.get(cep);
+  if (!consulta) {
+    consulta = fetch(`https://viacep.com.br/ws/${cep}/json/`)
+      .then((r) => r.json() as Promise<ViaCep>)
+      .then((d) => (d.erro ? null : d))
+      .catch(() => {
+        consultas.delete(cep);
+        return null;
+      });
+    consultas.set(cep, consulta);
+  }
+  return consulta;
+}
+
+const semAcento = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+/** O IBGE publica os nomes sem acento; quando é a mesma rua, usa a grafia do ViaCEP. */
+export async function acentuar(r: Registro) {
+  if (r.cep.length !== 8) return null;
+  const d = await consultarCep(r.cep);
+  if (!d) return null;
+  const rua = d.logradouro && semAcento(d.logradouro) === semAcento(r.rua) ? d.logradouro : r.rua;
+  const bairro = d.bairro && semAcento(d.bairro) === semAcento(r.bairro) ? d.bairro : r.bairro;
+  return rua !== r.rua || bairro !== r.bairro ? { rua, bairro } : null;
+}

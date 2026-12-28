@@ -1,0 +1,8 @@
+<resources>
+    <color name="azul">#1546D6</color>
+    <style name="Tema" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:colorAccent">@color/azul</item>
+        <item name="android:windowBackground">#F3F6FC</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+</resources>

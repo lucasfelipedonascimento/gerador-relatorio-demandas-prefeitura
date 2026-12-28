@@ -1,0 +1,183 @@
+package br.ruaemdia.mapeamento
+
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.RectF
+import android.net.Uri
+import android.os.BatteryManager
+import android.os.SystemClock
+import android.provider.Settings
+import androidx.core.content.ContextCompat
+import expo.modules.kotlin.exception.Exceptions
+import expo.modules.kotlin.modules.Module
+import expo.modules.kotlin.modules.ModuleDefinition
+import java.io.File
+import java.util.UUID
+
+/** Ponte entre a tela em React Native e o serviço de mapeamento. */
+class MapeamentoModule : Module() {
+    private val context: Context
+        get() = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+
+    private var enderecos: Enderecos? = null
+
+    override fun definition() = ModuleDefinition {
+        Name("Mapeamento")
+
+        // o serviço conta à parte as análises feitas com o app fora da tela
+        OnCreate { Estado.appVisivel = true }
+        OnActivityEntersForeground { Estado.appVisivel = true }
+        OnActivityEntersBackground { Estado.appVisivel = false }
+
+        Function("podeSobrepor") { Settings.canDrawOverlays(context) }
+
+        Function("abrirAjustesDeSobreposicao") {
+            context.startActivity(
+                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }
+
+        // só funciona com a tela do app aberta: é regra do Android para a câmera
+        AsyncFunction("iniciar") {
+            ContextCompat.startForegroundService(context, Intent(context, MapeamentoService::class.java))
+            Unit
+        }
+
+        Function("encerrar") {
+            context.stopService(Intent(context, MapeamentoService::class.java))
+            Unit
+        }
+
+        AsyncFunction("estado") {
+            mapOf(
+                "rodando" to Estado.rodando,
+                "situacao" to Estado.situacao(),
+                "rua" to Estado.endereco?.rua,
+                "analises" to Estado.analises,
+                "foraDaTela" to Estado.analisesForaDaTela,
+                "msUltima" to Estado.msUltima.toInt(),
+                "temperatura" to temperatura(),
+                "pausado" to Estado.pausado,
+                "gpsBom" to Estado.gpsBom(),
+                "problemas" to Estado.encontradas,
+                "bairro" to Estado.endereco?.bairro,
+                "cep" to Estado.endereco?.cep,
+                "destaque" to Estado.destaque?.takeIf { SystemClock.elapsedRealtime() - it.quando < 1600 }?.let {
+                    mapOf(
+                        "tipo" to it.tipo,
+                        "proporcao" to it.proporcao,
+                        "caixa" to it.caixa?.let { c -> listOf(c.left.toDouble(), c.top.toDouble(), c.width().toDouble(), c.height().toDouble()) },
+                    )
+                },
+            )
+        }
+
+        AsyncFunction("registros") {
+            Registros.todos(context).asReversed().map { r ->
+                mapOf(
+                    "id" to r.id,
+                    "tipo" to r.tipo,
+                    "confianca" to r.conf.toDouble(),
+                    "quando" to r.t.toDouble(),
+                    "lat" to r.lat,
+                    "lon" to r.lon,
+                    "rua" to (r.endereco?.rua ?: ""),
+                    "numero" to (r.endereco?.numero ?: 0),
+                    "bairro" to (r.endereco?.bairro ?: ""),
+                    "cep" to (r.endereco?.cep ?: ""),
+                    "manual" to (r.origem != "ia"),
+                    "obs" to r.obs,
+                    "incluir" to r.incluir,
+                    "foto" to Uri.fromFile(r.foto(context)).toString(),
+                )
+            }
+        }
+
+        // só muda os campos enviados; com o mapeamento ligado o serviço ainda usa os registros
+        AsyncFunction("atualizarRegistro") { id: String, m: Map<String, Any?> ->
+            check(!Estado.rodando) { "Encerre o mapeamento antes de revisar." }
+            Registros.editar(context, id) { r ->
+                (m["tipo"] as? String)?.takeIf { it in TIPOS }?.let { r.tipo = it }
+                (m["obs"] as? String)?.let { r.obs = it }
+                (m["incluir"] as? Boolean)?.let { r.incluir = it }
+                (m["lat"] as? Number)?.let { r.lat = it.toDouble() }
+                (m["lon"] as? Number)?.let { r.lon = it.toDouble() }
+                if (listOf("rua", "numero", "bairro", "cep").any { it in m }) {
+                    val e = r.endereco ?: Endereco("", 0, "", "")
+                    r.endereco = Endereco(
+                        m["rua"] as? String ?: e.rua,
+                        (m["numero"] as? Number)?.toInt() ?: e.numero,
+                        m["bairro"] as? String ?: e.bairro,
+                        m["cep"] as? String ?: e.cep,
+                    ).takeIf { it.rua.isNotEmpty() || it.bairro.isNotEmpty() }
+                }
+            }
+        }
+
+        AsyncFunction("apagarRegistro") { id: String ->
+            check(!Estado.rodando) { "Encerre o mapeamento antes de apagar." }
+            Registros.apagar(context, id)
+        }
+
+        Function("pausar") { valor: Boolean ->
+            if (Estado.rodando) {
+                context.startService(
+                    Intent(context, MapeamentoService::class.java).setAction(ACAO_PAUSAR).putExtra("valor", valor),
+                )
+            }
+            Unit
+        }
+
+        Function("marcar") { tipo: String ->
+            if (Estado.rodando) {
+                context.startService(
+                    Intent(context, MapeamentoService::class.java).setAction(ACAO_MARCAR).putExtra("tipo", tipo),
+                )
+            }
+            Unit
+        }
+
+        AsyncFunction("borrarAreas") { id: String, areas: List<List<Double>> ->
+            check(!Estado.rodando) { "Encerre o mapeamento antes de revisar." }
+            val caixas = areas.map { (x, y, w, h) ->
+                RectF(x.toFloat(), y.toFloat(), (x + w).toFloat(), (y + h).toFloat())
+            }
+            Registros.trocarFoto(context, id) { Rostos.pixelar(it, caixas) }
+        }
+
+        // fotos da galeria: devolve uma cópia sem rostos
+        AsyncFunction("borrarRostos") { uri: String ->
+            val foto = BitmapFactory.decodeFile(Uri.parse(uri).path) ?: error("Foto ilegível.")
+            val destino = File(context.cacheDir, "rostos-${UUID.randomUUID()}.jpg")
+            destino.outputStream().use { Rostos.borrar(context, foto).compress(Bitmap.CompressFormat.JPEG, 85, it) }
+            Uri.fromFile(destino).toString()
+        }
+
+        AsyncFunction("percurso") { dia: String -> Percursos.doDia(context, dia) }
+
+        AsyncFunction("enderecoEm") { lat: Double, lon: Double ->
+            val base = enderecos ?: Enderecos(context).also { enderecos = it }
+            base.buscar(lat, lon)?.let {
+                mapOf("rua" to it.rua, "numero" to it.numero, "bairro" to it.bairro, "cep" to it.cep)
+            }
+        }
+
+        View(VisorView::class) {}
+
+        AsyncFunction("apagarRegistros") {
+            check(!Estado.rodando) { "Encerre o mapeamento antes de apagar." }
+            Registros.apagarTudo(context)
+        }
+    }
+
+    /** °C da bateria; nulo quando o aparelho não informa. */
+    private fun temperatura(): Double? {
+        val t = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            ?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0
+        return if (t == 0) null else t / 10.0
+    }
+}

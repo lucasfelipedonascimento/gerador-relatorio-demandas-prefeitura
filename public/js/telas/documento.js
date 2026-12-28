@@ -1,7 +1,9 @@
 /** Dados de quem solicita, envio para o servidor e download do Word/PDF. */
-import { TIPOS, comprimir, data, digitos, el, formatarCep, plural, textoEndereco } from '/js/util.js';
+import { TIPOS, canvasParaBlob, comprimir, data, digitos, el, formatarCep, plural, emCanvas } from '/js/util.js';
 import { avisar, botao, ir, svg, topo, voltar } from '/js/ui.js';
 import { consultarCep } from '/js/enderecos.js';
+import { agrupar } from '/js/ocorrencias.js';
+import { borrarRostos } from '/js/ia.js';
 
 const MAX_FOTOS = 10;
 const LIMITE_ENVIO = 4_000_000; // a Vercel aceita cerca de 4,5 MB por requisição
@@ -42,7 +44,8 @@ function lembrados() {
 
 /** Divide cada bairro em partes de até 10 fotos: cada parte vira um documento. */
 function emDocumentos(grupos) {
-  return grupos.flatMap(({ bairro, itens }) => {
+  return grupos.flatMap(({ bairro, itens: soltos }) => {
+    const itens = porRua(soltos).flat(); // mesma rua junta, no texto e nas fotos
     const partes = Math.ceil(itens.length / MAX_FOTOS);
     return Array.from({ length: partes }, (_, i) => ({
       nome: partes > 1 ? `${bairro} (${i + 1} de ${partes})` : bairro,
@@ -51,12 +54,28 @@ function emDocumentos(grupos) {
   });
 }
 
+/** Junta os registros da mesma rua, na ordem em que cada rua aparece. */
+function porRua(itens) {
+  const chave = (o) => `${o.endereco?.rua || ''}|${o.endereco?.bairro || ''}`.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  return [...agrupar(itens, chave).values()];
+}
+
+/** Um bloco por rua (nome, CEP e bairro) com os problemas em tópicos. */
 function textoDemanda(abertura, itens) {
-  const linhas = itens.map((o, i) => {
-    const onde = textoEndereco(o.endereco) || (o.lat !== null ? `coordenadas ${o.lat.toFixed(5)}, ${o.lon.toFixed(5)}` : 'local não informado');
-    return `${i + 1}. ${TIPOS[o.tipo].nome}: ${onde} (${data(o.t)}).${o.obs ? ` Obs.: ${o.obs}` : ''}`;
+  let foto = 0; // mesma numeração das legendas
+  const blocos = porRua(itens).map((grupo) => {
+    // o IBGE não tem acentos: se algum registro já veio com a grafia correta, usa essa
+    const e = (grupo.find((o) => /[^\x00-\x7f]/.test(o.endereco?.rua || '')) || grupo[0]).endereco;
+    const ceps = [...new Set(grupo.map((o) => o.endereco?.cep).filter(Boolean))].map(formatarCep);
+    const titulo = [e?.rua || 'Local sem rua identificada', ceps.length && `${ceps.length > 1 ? 'CEPs' : 'CEP'} ${ceps.join(' e ')}`, e?.bairro].filter(Boolean).join(', ');
+    const topicos = grupo.map((o) => {
+      const coordenadas = o.lat !== null ? `coordenadas ${o.lat.toFixed(5)}, ${o.lon.toFixed(5)}` : 'local não informado';
+      const onde = !o.endereco?.rua ? `, ${coordenadas}` : o.endereco.numero ? `, próximo ao nº ${o.endereco.numero}` : '';
+      return `- ${TIPOS[o.tipo].nome}${onde} (${data(o.t)}, foto ${++foto}).${o.obs ? ` Obs.: ${o.obs}` : ''}`;
+    });
+    return [titulo, ...topicos].join('\n');
   });
-  return [abertura.trim(), ...linhas].join('\n');
+  return [abertura.trim(), ...blocos].join('\n\n');
 }
 
 const legenda = (o, i) => {
@@ -164,10 +183,11 @@ export function dados(raiz, manual) {
         for (const a of arquivos) {
           if (fotos.length >= MAX_FOTOS) break;
           try {
-            const blob = await comprimir(a, PRESETS[0][0], PRESETS[0][1]);
+            const limpa = await borrarRostos(await emCanvas(a));
+            const blob = await canvasParaBlob(limpa, 0.82);
             if (fotos.length < MAX_FOTOS) fotos.push({ blob, url: URL.createObjectURL(blob) });
             desenharFotos();
-          } catch (_) { marcarErro('fotos', 'Não foi possível ler uma das imagens. Use JPG, PNG ou WebP.'); }
+          } catch (_) { marcarErro('fotos', 'Não foi possível preparar uma das imagens. Use JPG, PNG ou WebP; na primeira vez é preciso internet.'); }
         }
       },
     });
@@ -333,7 +353,7 @@ export function pronto(raiz) {
     botao('Baixar Word', { href: url(d.docx), download: d.docx.name }, 'claro'),
     navigator.canShare?.({ files: [d.pdf] }) ? botao('Compartilhar', { onclick: () => compartilhar([d.pdf]) }, 'claro') : null);
 
-  const [primeiraLinha, ...resto] = primeiro.demanda.split('\n');
+  const [primeiraLinha, ...resto] = primeiro.demanda.split('\n').filter(Boolean);
   const folhaPapel = el('div', { class: 'folha-papel', 'aria-hidden': 'true' },
     el('span', {}, el('strong', {}, 'Solicitante: '), primeiro.solicitante),
     el('span', {}, el('strong', {}, 'Nome: '), primeiro.nome),

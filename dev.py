@@ -7,6 +7,7 @@
                             HTTPS, então é criado um certificado temporário: o
                             navegador avisa, e é preciso aceitar para continuar.
                             Requer: pip install -r requirements-dev.txt
+  python dev.py --app       http://<ip-do-computador>:5000, para o aplicativo gerar documentos
 """
 import socket
 import sys
@@ -21,7 +22,11 @@ def _ip_local() -> str:
 
 
 if __name__ == "__main__":
-    if "--celular" in sys.argv:
+    if "--app" in sys.argv:
+        # para o aplicativo Android em desenvolvimento: HTTP, visível na rede local, sem debug
+        print(f"\nServidor do app: http://{_ip_local()}:5000\n")
+        app.run(host="0.0.0.0", port=5000)
+    elif "--celular" in sys.argv:
         print(f"\nAbra no celular: https://{_ip_local()}:5000\n")
         # sem debug: o depurador do Flask não pode ficar exposto na rede
         app.run(host="0.0.0.0", port=5000, ssl_context="adhoc")
