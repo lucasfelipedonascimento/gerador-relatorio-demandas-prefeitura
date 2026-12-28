@@ -1,0 +1,31 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'br.ruaemdia.mapeamento'
+version = '0.1.0'
+
+android {
+  namespace "br.ruaemdia.mapeamento"
+  defaultConfig {
+    versionCode 1
+    versionName "0.1.0"
+    consumerProguardFiles 'consumer-rules.pro'
+  }
+  // os modelos e os endereços são os mesmos do PWA: nada é duplicado no repositório
+  sourceSets {
+    main {
+      assets.srcDirs += ["../../../../public/modelos", "../../../../public/dados"]
+    }
+  }
+}
+
+dependencies {
+  implementation "androidx.core:core-ktx:1.15.0"
+  implementation "androidx.lifecycle:lifecycle-service:2.8.7"
+  implementation "androidx.camera:camera-camera2:1.4.2"
+  implementation "androidx.camera:camera-lifecycle:1.4.2"
+  implementation "androidx.camera:camera-view:1.4.2"
+  implementation "com.microsoft.onnxruntime:onnxruntime-android:1.31.1"
+}
