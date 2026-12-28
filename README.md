@@ -4,8 +4,9 @@ Aplicativo web (PWA) em que qualquer pessoa prende o celular no carro, percorre 
 documento de solicitação à prefeitura de João Pessoa, em **Word + PDF**, com fotos e endereços.
 
 - A câmera é analisada **no próprio celular** (buraco, lixo, entulho, mato alto); bueiro,
-  iluminação, faixa de pedestre apagada, lombada apagada e os pedidos de
-  semáforo ou sinalização nova são marcados à mão.
+  iluminação, lombada apagada e os pedidos de
+  semáforo ou sinalização nova são marcados à mão. A faixa de pedestre apagada é detectada em caráter
+  **experimental** (treinada com fotos do Japão) e também pode ser marcada à mão.
 - Rua, número próximo, bairro e CEP vêm do GPS e de uma base do IBGE guardada no aparelho.
 - Fotos e mapeamentos ficam só no celular (IndexedDB). O servidor não guarda nada.
 - Depois do primeiro uso, o mapeamento funciona sem internet. Gerar o documento precisa dela.

@@ -8,6 +8,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.RectF
 import org.json.JSONObject
 import java.nio.FloatBuffer
@@ -23,6 +24,7 @@ private const val LADO = 640
 private const val LADO_CENA = 224
 private const val LIMIAR_BURACO = 0.4f
 private const val LIMIAR_CENA = 0.6
+private const val LIMIAR_FAIXA = 0.8f // experimental: corte escolhido nas fotos de validação do treino
 private val ZERO = floatArrayOf(0f, 0f, 0f)
 private val UM = floatArrayOf(1f, 1f, 1f)
 private val MEDIA = floatArrayOf(0.48145466f, 0.4578275f, 0.40821073f)
@@ -37,6 +39,7 @@ class Ia(context: Context) : AutoCloseable {
     }
     private val detector = abrir(context, "buraco.onnx")
     private val cena = abrir(context, "cena.onnx")
+    private val faixa = abrir(context, "faixa.onnx")
     private val classes: List<String>
     private val frases: List<FloatArray>
     private val suave = Paint(Paint.FILTER_BITMAP_FLAG)
@@ -55,7 +58,7 @@ class Ia(context: Context) : AutoCloseable {
     private fun abrir(context: Context, nome: String) =
         ambiente.createSession(context.assets.open(nome).use { it.readBytes() }, opcoes)
 
-    fun analisar(imagem: Bitmap): List<Achado> = listOfNotNull(acharBuraco(imagem), classificarCena(imagem))
+    fun analisar(imagem: Bitmap): List<Achado> = listOfNotNull(acharBuraco(imagem), classificarCena(imagem), acharFaixa(imagem))
 
     private fun tensor(quadrado: Bitmap, media: FloatArray, desvio: FloatArray): OnnxTensor {
         val lado = quadrado.width
@@ -104,6 +107,44 @@ class Ia(context: Context) : AutoCloseable {
         }
     }
 
+    /** Faixa de pedestre apagada (experimental). Devolve a candidata mais forte acima do corte. */
+    private fun acharFaixa(img: Bitmap): Achado? {
+        // em pé, olha só o quadrado de baixo, onde está a rua; deitado, a foto inteira
+        val alto = min(img.height, img.width)
+        val topo = img.height - alto
+        val esc = LADO.toFloat() / max(img.width, alto)
+        val w = img.width * esc
+        val h = alto * esc
+        val dx = (LADO - w) / 2
+        val dy = (LADO - h) / 2
+        val tela = Bitmap.createBitmap(LADO, LADO, Bitmap.Config.ARGB_8888)
+        Canvas(tela).apply {
+            drawColor(Color.rgb(114, 114, 114))
+            drawBitmap(img, Rect(0, topo, img.width, img.height), RectF(dx, dy, dx + w, dy + h), suave)
+        }
+        tensor(tela, ZERO, UM).use { entrada ->
+            faixa.run(mapOf("images" to entrada)).use { r ->
+                val notas = (r.get("notas").get() as OnnxTensor).floatBuffer
+                var m = -1
+                var conf = LIMIAR_FAIXA
+                for (i in 0 until notas.remaining()) if (notas.get(i) >= conf) {
+                    conf = notas.get(i)
+                    m = i
+                }
+                if (m < 0) return null
+                val c = (r.get("caixas").get() as OnnxTensor).floatBuffer
+                val cw = c.get(m * 4 + 2)
+                val ch = c.get(m * 4 + 3)
+                val x = max(0f, ((c.get(m * 4) - cw / 2) * LADO - dx) / w)
+                val y = max(0f, ((c.get(m * 4 + 1) - ch / 2) * LADO - dy) / h)
+                val larg = min(1 - x, cw * LADO / w)
+                val alt = min(1 - y, ch * LADO / h)
+                val acima = (topo + y * alto) / img.height
+                return Achado("faixa", conf, RectF(x, acima, x + larg, acima + alt * alto / img.height))
+            }
+        }
+    }
+
     /** Recortes quadrados encostados na base da imagem, onde ficam a rua e a calçada. */
     private fun recortes(img: Bitmap): List<Bitmap> {
         val w = img.width
@@ -144,6 +185,7 @@ class Ia(context: Context) : AutoCloseable {
     override fun close() {
         detector.close()
         cena.close()
+        faixa.close()
         opcoes.close()
     }
 }

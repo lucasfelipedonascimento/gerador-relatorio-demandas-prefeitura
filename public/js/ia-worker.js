@@ -1,4 +1,4 @@
-/** Roda os dois modelos fora da tela principal, para a câmera não travar. */
+/** Roda os modelos fora da tela principal, para a câmera não travar. */
 import * as ort from '/vendor/ort/ort.wasm.min.mjs';
 
 ort.env.wasm.wasmPaths = '/vendor/ort/';
@@ -7,8 +7,9 @@ ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, Math.max(1, (na
 const LADO = 640, LADO_CENA = 224;
 const MEDIA = [0.48145466, 0.4578275, 0.40821073], DESVIO = [0.26862954, 0.26130258, 0.27577711];
 const LIMIAR_BURACO = 0.4, LIMIAR_CENA = 0.6;
+const LIMIAR_FAIXA = 0.8; // experimental: corte escolhido nas fotos de validação do treino
 
-let detector, cena, frases, rosto;
+let detector, cena, frases, rosto, faixa;
 const LIMIAR_ROSTO = 0.5; // baixo de propósito: borrar um pouco a mais custa menos que mostrar um rosto
 const telaDet = new OffscreenCanvas(LADO, LADO).getContext('2d', { willReadFrequently: true });
 const telaCena = new OffscreenCanvas(LADO_CENA, LADO_CENA).getContext('2d', { willReadFrequently: true });
@@ -32,6 +33,24 @@ async function acharBuraco(img) {
   const bw = v[2 * n + m], bh = v[3 * n + m];
   const x = Math.max(0, (v[m] - bw / 2 - dx) / w), y = Math.max(0, (v[n + m] - bh / 2 - dy) / h);
   return { tipo: 'buraco', conf, caixa: [x, y, Math.min(1 - x, bw / w), Math.min(1 - y, bh / h)] };
+}
+
+/** Faixa de pedestre apagada (experimental). Devolve a candidata mais forte acima do corte. */
+async function acharFaixa(img) {
+  // em pé, olha só o quadrado de baixo, onde está a rua; deitado, a foto inteira
+  const alto = Math.min(img.height, img.width), topo = img.height - alto;
+  const esc = LADO / Math.max(img.width, alto), w = img.width * esc, h = alto * esc;
+  const dx = (LADO - w) / 2, dy = (LADO - h) / 2;
+  telaDet.fillStyle = 'rgb(114,114,114)'; telaDet.fillRect(0, 0, LADO, LADO);
+  telaDet.drawImage(img, 0, topo, img.width, alto, dx, dy, w, h);
+  const { notas, caixas } = await faixa.run({ images: tensor(telaDet, LADO, [0, 0, 0], [1, 1, 1]) });
+  let m = -1, conf = LIMIAR_FAIXA;
+  notas.data.forEach((v, i) => { if (v >= conf) { conf = v; m = i; } });
+  if (m < 0) return null;
+  const [cx, cy, cw, ch] = caixas.data.subarray(m * 4, m * 4 + 4);
+  const x = Math.max(0, ((cx - cw / 2) * LADO - dx) / w), y = Math.max(0, ((cy - ch / 2) * LADO - dy) / h);
+  const larg = Math.min(1 - x, (cw * LADO) / w), alt = Math.min(1 - y, (ch * LADO) / h);
+  return { tipo: 'faixa', conf, caixa: [x, (topo + y * alto) / img.height, larg, (alt * alto) / img.height] };
 }
 
 /** Recortes quadrados encostados na base da imagem, onde ficam a rua e a calçada. */
@@ -115,15 +134,17 @@ self.onmessage = ({ data }) => { fila = fila.then(() => atender(data)); };
 async function atender({ id, acao, imagem }) {
   try {
     if (acao === 'carregar') {
-      const lido = [0, 0], total = 21.2e6; // tamanho somado dos dois modelos
-      const avisar = (i) => (n) => { lido[i] = n; self.postMessage({ progresso: Math.min(1, (lido[0] + lido[1]) / total) }); };
-      const [a, b, f] = await Promise.all([
+      const lido = [0, 0, 0], total = 36.6e6; // tamanho somado dos três modelos
+      const avisar = (i) => (n) => { lido[i] = n; self.postMessage({ progresso: Math.min(1, (lido[0] + lido[1] + lido[2]) / total) }); };
+      const [a, b, c, f] = await Promise.all([
         baixar('/modelos/buraco.onnx', avisar(0)), baixar('/modelos/cena.onnx', avisar(1)),
+        baixar('/modelos/faixa.onnx', avisar(2)),
         fetch('/modelos/cena.json').then((r) => r.json()),
       ]);
       frases = f;
       detector = await ort.InferenceSession.create(a, { executionProviders: ['wasm'] });
       cena = await ort.InferenceSession.create(b, { executionProviders: ['wasm'] });
+      faixa = await ort.InferenceSession.create(c, { executionProviders: ['wasm'] });
       rosto ??= await ort.InferenceSession.create('/modelos/rosto.onnx', { executionProviders: ['wasm'] });
       self.postMessage({ id, ok: true });
     } else if (acao === 'rostos') {
@@ -132,7 +153,7 @@ async function atender({ id, acao, imagem }) {
       self.postMessage({ id, ok: caixas });
     } else {
       const t = performance.now();
-      const achados = [await acharBuraco(imagem), await classificarCena(imagem)].filter(Boolean);
+      const achados = [await acharBuraco(imagem), await classificarCena(imagem), await acharFaixa(imagem)].filter(Boolean);
       imagem.close();
       self.postMessage({ id, ok: { achados, ms: Math.round(performance.now() - t) } });
     }
