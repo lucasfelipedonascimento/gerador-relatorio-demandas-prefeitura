@@ -2,17 +2,20 @@ import type { Registro } from '../modules/mapeamento';
 
 // Mesmas regras e textos do PWA (public/js).
 
-export const TIPOS: Record<string, { nome: string; curto: string }> = {
+export const TIPOS: Record<string, { nome: string; curto: string; experimental?: boolean }> = {
   buraco: { nome: 'Buraco na via', curto: 'Buraco' },
+  rachadura: { nome: 'Rachadura no asfalto', curto: 'Rachadura', experimental: true },
   lixo: { nome: 'Lixo acumulado', curto: 'Lixo' },
   entulho: { nome: 'Entulho descartado', curto: 'Entulho' },
   mato: { nome: 'Mato alto', curto: 'Mato alto' },
   bueiro: { nome: 'Bueiro aberto ou danificado', curto: 'Bueiro' },
   iluminacao: { nome: 'Iluminação pública com defeito', curto: 'Iluminação' },
-  faixa: { nome: 'Faixa de pedestre apagada', curto: 'Faixa apagada' },
+  faixa: { nome: 'Faixa de pedestre apagada', curto: 'Faixa apagada', experimental: true },
   lombada: { nome: 'Lombada com pintura apagada', curto: 'Lombada apagada' },
   semaforo: { nome: 'Pedido de instalação de semáforo', curto: 'Novo semáforo' },
   sinalizacao: { nome: 'Pedido de sinalização (placa, faixa ou lombada)', curto: 'Nova sinalização' },
+  pichacao: { nome: 'Pichação', curto: 'Pichação', experimental: true },
+  placa: { nome: 'Placa de trânsito danificada', curto: 'Placa danificada', experimental: true },
 };
 
 export const MAX_FOTOS = 10;

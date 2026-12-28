@@ -113,8 +113,8 @@ export async function revisao(raiz, dia, bairro) {
       el('div', { class: 'meio' },
         el('h2', {}, `${i + 1}. ${TIPOS[o.tipo].nome}`),
         el('p', {}, ruas.size > 1 && o.endereco ? `${o.endereco.rua}, ${numeroRua(o).toLowerCase()}` : o.endereco ? numeroRua(o) : 'Sem endereço: toque em Corrigir'),
-        o.tipo === 'faixa' && o.origem === 'ia'
-          ? el('p', { class: 'pequeno suave' }, 'Detecção experimental. Se não precisar de reparo, desmarque.') : null,
+        TIPOS[o.tipo].experimental && o.origem === 'ia'
+          ? el('p', { class: 'pequeno suave' }, 'Detecção experimental. Se não for problema, desmarque.') : null,
         el('button', { type: 'button', class: 'ligacao', 'aria-label': `Corrigir ${TIPOS[o.tipo].nome}`, onclick: () => corrigir(o) }, 'Corrigir'),
         el('button', {
           type: 'button', class: 'ligacao', style: 'margin-left:8px', 'aria-label': `Borrar área da foto de ${TIPOS[o.tipo].nome}`,

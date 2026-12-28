@@ -15,15 +15,18 @@ export function el(tag, props = {}, ...filhos) {
 
 export const TIPOS = {
   buraco: { nome: 'Buraco na via', curto: 'Buraco', cor: '#c2410c' },
+  rachadura: { nome: 'Rachadura no asfalto', curto: 'Rachadura', cor: '#7d3a12', experimental: true },
   lixo: { nome: 'Lixo acumulado', curto: 'Lixo', cor: '#6d3fb0' },
   entulho: { nome: 'Entulho descartado', curto: 'Entulho', cor: '#8a4b2a' },
   mato: { nome: 'Mato alto', curto: 'Mato alto', cor: '#2b7a35' },
   bueiro: { nome: 'Bueiro aberto ou danificado', curto: 'Bueiro', cor: '#1a5fa8' },
   iluminacao: { nome: 'Iluminação pública com defeito', curto: 'Iluminação', cor: '#7a6200' },
-  faixa: { nome: 'Faixa de pedestre apagada', curto: 'Faixa apagada', cor: '#a3195b' },
+  faixa: { nome: 'Faixa de pedestre apagada', curto: 'Faixa apagada', cor: '#a3195b', experimental: true },
   lombada: { nome: 'Lombada com pintura apagada', curto: 'Lombada apagada', cor: '#0f6b6b' },
   semaforo: { nome: 'Pedido de instalação de semáforo', curto: 'Novo semáforo', cor: '#b01e1e' },
   sinalizacao: { nome: 'Pedido de sinalização (placa, faixa ou lombada)', curto: 'Nova sinalização', cor: '#3b4cc0' },
+  pichacao: { nome: 'Pichação', curto: 'Pichação', cor: '#8b1f8f', experimental: true },
+  placa: { nome: 'Placa de trânsito danificada', curto: 'Placa danificada', cor: '#0d5c86', experimental: true },
   outro: { nome: 'Outro problema', curto: 'Outro', cor: '#4a5560' },
 };
 

@@ -22,9 +22,12 @@ data class Achado(val tipo: String, val conf: Float, val caixa: RectF?)
 
 private const val LADO = 640
 private const val LADO_CENA = 224
-private const val LIMIAR_BURACO = 0.4f
 private const val LIMIAR_CENA = 0.6
 private const val LIMIAR_FAIXA = 0.8f // experimental: corte escolhido nas fotos de validação do treino
+// detectores de várias classes: cortes escolhidos na validação do treino, na ordem das classes do modelo
+private class Deteccao(val tipos: List<String>, val cortes: FloatArray, val soRua: Boolean)
+private val VIAS = Deteccao(listOf("buraco", "rachadura"), floatArrayOf(0.5f, 0.6f), soRua = true)
+private val CIDADE = Deteccao(listOf("pichacao", "placa"), floatArrayOf(0.7f, 0.7f), soRua = false)
 private val ZERO = floatArrayOf(0f, 0f, 0f)
 private val UM = floatArrayOf(1f, 1f, 1f)
 private val MEDIA = floatArrayOf(0.48145466f, 0.4578275f, 0.40821073f)
@@ -37,7 +40,8 @@ class Ia(context: Context) : AutoCloseable {
         // metade dos núcleos: o outro app (navegação) também precisa do processador
         setIntraOpNumThreads(min(4, max(1, Runtime.getRuntime().availableProcessors() / 2)))
     }
-    private val detector = abrir(context, "buraco.onnx")
+    private val vias = abrir(context, "vias.onnx")
+    private val cidade = abrir(context, "cidade.onnx")
     private val cena = abrir(context, "cena.onnx")
     private val faixa = abrir(context, "faixa.onnx")
     private val classes: List<String>
@@ -58,7 +62,14 @@ class Ia(context: Context) : AutoCloseable {
     private fun abrir(context: Context, nome: String) =
         ambiente.createSession(context.assets.open(nome).use { it.readBytes() }, opcoes)
 
-    fun analisar(imagem: Bitmap): List<Achado> = listOfNotNull(acharBuraco(imagem), classificarCena(imagem), acharFaixa(imagem))
+    fun analisar(imagem: Bitmap): List<Achado> {
+        val doAsfalto = detectar(vias, imagem, VIAS)
+        // a ordem importa: a tela da câmera destaca o primeiro achado
+        return listOfNotNull(
+            doAsfalto.find { it.tipo == "buraco" }, classificarCena(imagem), acharFaixa(imagem),
+            doAsfalto.find { it.tipo == "rachadura" },
+        ) + detectar(cidade, imagem, CIDADE)
+    }
 
     private fun tensor(quadrado: Bitmap, media: FloatArray, desvio: FloatArray): OnnxTensor {
         val lado = quadrado.width
@@ -75,34 +86,35 @@ class Ia(context: Context) : AutoCloseable {
         return OnnxTensor.createTensor(ambiente, FloatBuffer.wrap(v), longArrayOf(1, 3, lado.toLong(), lado.toLong()))
     }
 
-    private fun acharBuraco(img: Bitmap): Achado? {
-        val esc = LADO.toFloat() / max(img.width, img.height)
-        val w = img.width * esc
-        val h = img.height * esc
-        val dx = (LADO - w) / 2
-        val dy = (LADO - h) / 2
+    /**
+     * A candidata mais forte de cada classe, acima do corte. A imagem é esticada para 640 px, como no treino.
+     * Com `soRua`, em foto em pé olha só o quadrado de baixo.
+     */
+    private fun detectar(sessao: OrtSession, img: Bitmap, d: Deteccao): List<Achado> {
+        val alto = if (d.soRua) min(img.height, img.width) else img.height
+        val topo = img.height - alto
         val tela = Bitmap.createBitmap(LADO, LADO, Bitmap.Config.ARGB_8888)
-        Canvas(tela).apply {
-            drawColor(Color.rgb(114, 114, 114))
-            drawBitmap(img, null, RectF(dx, dy, dx + w, dy + h), suave)
-        }
+        Canvas(tela).drawBitmap(img, Rect(0, topo, img.width, img.height), Rect(0, 0, LADO, LADO), suave)
         tensor(tela, ZERO, UM).use { entrada ->
-            detector.run(mapOf("images" to entrada)).use { r ->
-                val saida = r.get(0) as OnnxTensor // [1, 4 + classes, n]; classe 0 = buraco
-                val n = saida.info.shape[2].toInt()
-                val v = saida.floatBuffer
-                var m = -1
-                var conf = LIMIAR_BURACO
-                for (i in 0 until n) if (v.get(4 * n + i) > conf) {
-                    conf = v.get(4 * n + i)
-                    m = i
+            sessao.run(mapOf("images" to entrada)).use { r ->
+                val notas = (r.get("notas").get() as OnnxTensor).floatBuffer // [1, n, classes]
+                val caixas = (r.get("caixas").get() as OnnxTensor).floatBuffer
+                val classes = d.tipos.size
+                return d.tipos.indices.mapNotNull { c ->
+                    var m = -1
+                    var conf = d.cortes[c]
+                    for (i in 0 until notas.remaining() / classes) if (notas.get(i * classes + c) >= conf) {
+                        conf = notas.get(i * classes + c)
+                        m = i
+                    }
+                    if (m < 0) return@mapNotNull null
+                    val cw = caixas.get(m * 4 + 2)
+                    val ch = caixas.get(m * 4 + 3)
+                    val x = max(0f, caixas.get(m * 4) - cw / 2)
+                    val y = max(0f, caixas.get(m * 4 + 1) - ch / 2)
+                    val acima = (topo + y * alto) / img.height
+                    Achado(d.tipos[c], conf, RectF(x, acima, x + min(1 - x, cw), acima + min(1 - y, ch) * alto / img.height))
                 }
-                if (m < 0) return null
-                val bw = v.get(2 * n + m)
-                val bh = v.get(3 * n + m)
-                val x = max(0f, (v.get(m) - bw / 2 - dx) / w)
-                val y = max(0f, (v.get(n + m) - bh / 2 - dy) / h)
-                return Achado("buraco", conf, RectF(x, y, x + min(1 - x, bw / w), y + min(1 - y, bh / h)))
             }
         }
     }
@@ -183,7 +195,8 @@ class Ia(context: Context) : AutoCloseable {
     }
 
     override fun close() {
-        detector.close()
+        vias.close()
+        cidade.close()
         cena.close()
         faixa.close()
         opcoes.close()

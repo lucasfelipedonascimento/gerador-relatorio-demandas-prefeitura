@@ -18,6 +18,7 @@ import kotlin.math.sqrt
 
 val TIPOS = linkedMapOf(
     "buraco" to "Buraco",
+    "rachadura" to "Rachadura",
     "lixo" to "Lixo",
     "entulho" to "Entulho",
     "mato" to "Mato alto",
@@ -27,6 +28,8 @@ val TIPOS = linkedMapOf(
     "lombada" to "Lombada apagada",
     "semaforo" to "Novo semáforo",
     "sinalizacao" to "Nova sinalização",
+    "pichacao" to "Pichação",
+    "placa" to "Placa danificada",
 )
 
 fun metros(aLat: Double, aLon: Double, bLat: Double, bLon: Double): Double {

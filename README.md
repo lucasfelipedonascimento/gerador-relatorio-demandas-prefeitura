@@ -4,9 +4,9 @@ Aplicativo web (PWA) em que qualquer pessoa prende o celular no carro, percorre 
 documento de solicitação à prefeitura de João Pessoa, em **Word + PDF**, com fotos e endereços.
 
 - A câmera é analisada **no próprio celular** (buraco, lixo, entulho, mato alto); bueiro,
-  iluminação, lombada apagada e os pedidos de
-  semáforo ou sinalização nova são marcados à mão. A faixa de pedestre apagada é detectada em caráter
-  **experimental** (treinada com fotos do Japão) e também pode ser marcada à mão.
+  iluminação, lombada apagada e os pedidos de semáforo ou sinalização nova são marcados à mão.
+  Faixa de pedestre apagada, rachadura, pichação e placa danificada são detectadas em caráter
+  **experimental** e também podem ser marcadas à mão.
 - Rua, número próximo, bairro e CEP vêm do GPS e de uma base do IBGE guardada no aparelho.
 - Fotos e mapeamentos ficam só no celular (IndexedDB). O servidor não guarda nada.
 - Depois do primeiro uso, o mapeamento funciona sem internet. Gerar o documento precisa dela.
@@ -67,6 +67,6 @@ resposta da função). Os cabeçalhos COOP/COEP do `vercel.json` liberam a IA em
   aplicativo Android.
 - A IA erra: confira as fotos antes de gerar o documento. Mato alto ainda não foi validado.
 - Os endereços cobrem só João Pessoa.
-- A licença do `buraco.onnx` precisa ser resolvida antes de um contrato (ver `public/modelos/LEIAME.md`).
+- As licenças das fotos usadas no treino precisam ser confirmadas antes de publicar (ver `public/modelos/LEIAME.md`).
 - A Vercel limita requisição e resposta a 4,5 MB: cada documento leva até 10 fotos, e o plano
   gratuito (Hobby) não permite uso comercial.

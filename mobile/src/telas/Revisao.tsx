@@ -87,8 +87,8 @@ export function Revisao({ grupo, rodando, mudou, voltar, gerar }: {
                   {r.rua ? `${r.rua}${r.numero ? `, próximo ao nº ${r.numero}` : ''}` : 'Sem endereço: toque em Corrigir'}
                 </Text>
                 {!!r.obs && <Text style={estilos.hora}>Obs.: {r.obs}</Text>}
-                {r.tipo === 'faixa' && !r.manual && (
-                  <Text style={estilos.hora}>Detecção experimental. Se não precisar de reparo, desmarque.</Text>
+                {TIPOS[r.tipo].experimental && !r.manual && (
+                  <Text style={estilos.hora}>Detecção experimental. Se não for problema, desmarque.</Text>
                 )}
                 <View style={{ flexDirection: 'row', gap: 20 }}>
                   <Pressable accessibilityRole="button" onPress={() => livre() && setCorrigindo(r)} style={{ minHeight: 40, justifyContent: 'center' }}>
