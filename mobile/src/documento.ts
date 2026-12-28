@@ -2,7 +2,7 @@ import Constants from 'expo-constants';
 import { Directory, File, Paths } from 'expo-file-system';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 
-import type { Registro } from '../modules/mapeamento';
+import Mapeamento, { type Registro } from '../modules/mapeamento';
 import { legenda, textoDemanda } from './dados';
 
 const LIMITE_ENVIO = 4_000_000; // a Vercel aceita cerca de 4,5 MB por requisição
@@ -55,6 +55,12 @@ export type Documento = {
 
 /** O que entra no documento: registros do mapeamento ou fotos e texto escolhidos à mão. */
 export type Conteudo = { itens: Registro[] } | { fotos: string[]; demanda: string };
+
+/** Foto da galeria: gira conforme a câmera, reduz e borra os rostos. */
+export async function semRostos(uri: string) {
+  const reduzida = await reduzir(uri, 1600, 0.85);
+  return Mapeamento.borrarRostos(reduzida.uri);
+}
 
 async function reduzir(uri: string, maximo: number, qualidade: number) {
   const contexto = ImageManipulator.manipulate(uri);

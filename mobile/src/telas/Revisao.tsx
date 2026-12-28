@@ -3,6 +3,7 @@ import { Alert, Image, Linking, Pressable, ScrollView, Text, View } from 'react-
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import Mapeamento, { type Registro } from '../../modules/mapeamento';
+import { BorrarArea } from '../BorrarArea';
 import { Mapa } from '../Mapa';
 import { MAX_FOTOS, TIPOS, acentuar, digitos, formatarCep, type Grupo } from '../dados';
 import { Botao, Caixa, Campo, Cor, Folha, Opcoes, Voltar, avisar, estilos } from '../ui';
@@ -18,6 +19,7 @@ export function Revisao({ grupo, rodando, mudou, voltar, gerar }: {
   const { bottom } = useSafeAreaInsets();
   const [corrigindo, setCorrigindo] = useState<Registro | null>(null);
   const [ampliada, setAmpliada] = useState<string | null>(null);
+  const [borrando, setBorrando] = useState<Registro | null>(null);
   const [percursos, setPercursos] = useState<[number, number][][]>([]);
   const marcados = grupo.itens.filter((r) => r.incluir).length;
 
@@ -85,9 +87,14 @@ export function Revisao({ grupo, rodando, mudou, voltar, gerar }: {
                   {r.rua ? `${r.rua}${r.numero ? `, próximo ao nº ${r.numero}` : ''}` : 'Sem endereço: toque em Corrigir'}
                 </Text>
                 {!!r.obs && <Text style={estilos.hora}>Obs.: {r.obs}</Text>}
-                <Pressable accessibilityRole="button" onPress={() => livre() && setCorrigindo(r)} style={{ minHeight: 40, justifyContent: 'center' }}>
-                  <Text style={[estilos.forte, { color: Cor.azul }]}>Corrigir</Text>
-                </Pressable>
+                <View style={{ flexDirection: 'row', gap: 20 }}>
+                  <Pressable accessibilityRole="button" onPress={() => livre() && setCorrigindo(r)} style={{ minHeight: 40, justifyContent: 'center' }}>
+                    <Text style={[estilos.forte, { color: Cor.azul }]}>Corrigir</Text>
+                  </Pressable>
+                  <Pressable accessibilityRole="button" onPress={() => livre() && setBorrando(r)} style={{ minHeight: 40, justifyContent: 'center' }}>
+                    <Text style={[estilos.forte, { color: Cor.azul }]}>Borrar área</Text>
+                  </Pressable>
+                </View>
               </View>
               <Caixa
                 rotulo={`Incluir ${TIPOS[r.tipo].nome} no documento`}
@@ -114,6 +121,16 @@ export function Revisao({ grupo, rodando, mudou, voltar, gerar }: {
       <Folha aberta={!!corrigindo} fechar={() => setCorrigindo(null)}>
         {corrigindo && <Correcao registro={corrigindo} mudou={mudou} fechar={() => setCorrigindo(null)} />}
       </Folha>
+      {borrando && (
+        <BorrarArea
+          foto={borrando.foto}
+          fechar={() => setBorrando(null)}
+          aplicar={async (areas) => {
+            await Mapeamento.borrarAreas(borrando.id, areas);
+            await mudou();
+          }}
+        />
+      )}
       <Folha aberta={!!ampliada} fechar={() => setAmpliada(null)}>
         {ampliada && <Image source={{ uri: ampliada }} style={{ width: '100%', height: 460 }} resizeMode="contain" />}
         <Botao rotulo="Fechar" variante="claro" aoTocar={() => setAmpliada(null)} />

@@ -3,6 +3,9 @@ package br.ruaemdia.mapeamento
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.RectF
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.SystemClock
@@ -11,6 +14,8 @@ import androidx.core.content.ContextCompat
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import java.io.File
+import java.util.UUID
 
 /** Ponte entre a tela em React Native e o serviço de mapeamento. */
 class MapeamentoModule : Module() {
@@ -134,6 +139,22 @@ class MapeamentoModule : Module() {
                 )
             }
             Unit
+        }
+
+        AsyncFunction("borrarAreas") { id: String, areas: List<List<Double>> ->
+            check(!Estado.rodando) { "Encerre o mapeamento antes de revisar." }
+            val caixas = areas.map { (x, y, w, h) ->
+                RectF(x.toFloat(), y.toFloat(), (x + w).toFloat(), (y + h).toFloat())
+            }
+            Registros.trocarFoto(context, id) { Rostos.pixelar(it, caixas) }
+        }
+
+        // fotos da galeria: devolve uma cópia sem rostos
+        AsyncFunction("borrarRostos") { uri: String ->
+            val foto = BitmapFactory.decodeFile(Uri.parse(uri).path) ?: error("Foto ilegível.")
+            val destino = File(context.cacheDir, "rostos-${UUID.randomUUID()}.jpg")
+            destino.outputStream().use { Rostos.borrar(context, foto).compress(Bitmap.CompressFormat.JPEG, 85, it) }
+            Uri.fromFile(destino).toString()
         }
 
         AsyncFunction("percurso") { dia: String -> Percursos.doDia(context, dia) }

@@ -8,7 +8,8 @@ const LADO = 640, LADO_CENA = 224;
 const MEDIA = [0.48145466, 0.4578275, 0.40821073], DESVIO = [0.26862954, 0.26130258, 0.27577711];
 const LIMIAR_BURACO = 0.4, LIMIAR_CENA = 0.6;
 
-let detector, cena, frases;
+let detector, cena, frases, rosto;
+const LIMIAR_ROSTO = 0.5; // baixo de propósito: borrar um pouco a mais custa menos que mostrar um rosto
 const telaDet = new OffscreenCanvas(LADO, LADO).getContext('2d', { willReadFrequently: true });
 const telaCena = new OffscreenCanvas(LADO_CENA, LADO_CENA).getContext('2d', { willReadFrequently: true });
 
@@ -57,6 +58,44 @@ async function classificarCena(img) {
   return conf >= LIMIAR_CENA ? { tipo, conf, caixa: null } : null;
 }
 
+/** Pedaços de 640 px que cobrem um lado, com sobra entre eles. */
+function posicoes(n) {
+  if (n <= LADO) return [0];
+  const k = Math.ceil((n - LADO) / 480) + 1;
+  return Array.from({ length: k }, (_, i) => Math.round((i * (n - LADO)) / (k - 1)));
+}
+
+/** Caixas [x, y, largura, altura] em fração da imagem. Olha a foto inteira e em pedaços, para achar rostos pequenos. */
+async function acharRostos(img) {
+  rosto ??= await ort.InferenceSession.create('/modelos/rosto.onnx', { executionProviders: ['wasm'] });
+  const janelas = [[0, 0, img.width, img.height]];
+  if (Math.max(img.width, img.height) > LADO) {
+    for (const y of posicoes(img.height)) for (const x of posicoes(img.width)) {
+      janelas.push([x, y, Math.min(LADO, img.width), Math.min(LADO, img.height)]);
+    }
+  }
+  const caixas = [];
+  for (const [jx, jy, jw, jh] of janelas) {
+    const esc = Math.min(1, LADO / Math.max(jw, jh));
+    telaDet.fillStyle = '#000'; telaDet.fillRect(0, 0, LADO, LADO);
+    telaDet.drawImage(img, jx, jy, jw, jh, 0, 0, jw * esc, jh * esc);
+    // o YuNet espera azul, verde, vermelho, de 0 a 255
+    const px = telaDet.getImageData(0, 0, LADO, LADO).data, n = LADO * LADO, v = new Float32Array(3 * n);
+    for (let i = 0; i < n; i++) for (let c = 0; c < 3; c++) v[c * n + i] = px[i * 4 + 2 - c];
+    const s = await rosto.run({ input: new ort.Tensor('float32', v, [1, 3, LADO, LADO]) });
+    for (const passo of [8, 16, 32]) {
+      const cls = s[`cls_${passo}`].data, obj = s[`obj_${passo}`].data, bbox = s[`bbox_${passo}`].data, col = LADO / passo;
+      for (let i = 0; i < cls.length; i++) {
+        if (Math.sqrt(Math.min(1, Math.max(0, cls[i])) * Math.min(1, Math.max(0, obj[i]))) < LIMIAR_ROSTO) continue;
+        const w = Math.exp(bbox[i * 4 + 2]) * passo, h = Math.exp(bbox[i * 4 + 3]) * passo;
+        const x = (i % col + bbox[i * 4]) * passo - w / 2, y = (Math.floor(i / col) + bbox[i * 4 + 1]) * passo - h / 2;
+        caixas.push([(jx + x / esc) / img.width, (jy + y / esc) / img.height, w / esc / img.width, h / esc / img.height]);
+      }
+    }
+  }
+  return caixas;
+}
+
 async function baixar(url, aoAvancar) {
   const r = await fetch(url);
   if (!r.ok) throw new Error(`Falha ao baixar ${url}`);
@@ -69,7 +108,11 @@ async function baixar(url, aoAvancar) {
   return new Uint8Array(await new Blob(partes).arrayBuffer());
 }
 
-self.onmessage = async ({ data: { id, acao, imagem } }) => {
+// uma inferência de cada vez: o ONNX em WebAssembly não aceita duas ao mesmo tempo
+let fila = Promise.resolve();
+self.onmessage = ({ data }) => { fila = fila.then(() => atender(data)); };
+
+async function atender({ id, acao, imagem }) {
   try {
     if (acao === 'carregar') {
       const lido = [0, 0], total = 21.2e6; // tamanho somado dos dois modelos
@@ -81,7 +124,12 @@ self.onmessage = async ({ data: { id, acao, imagem } }) => {
       frases = f;
       detector = await ort.InferenceSession.create(a, { executionProviders: ['wasm'] });
       cena = await ort.InferenceSession.create(b, { executionProviders: ['wasm'] });
+      rosto ??= await ort.InferenceSession.create('/modelos/rosto.onnx', { executionProviders: ['wasm'] });
       self.postMessage({ id, ok: true });
+    } else if (acao === 'rostos') {
+      const caixas = await acharRostos(imagem);
+      imagem.close();
+      self.postMessage({ id, ok: caixas });
     } else {
       const t = performance.now();
       const achados = [await acharBuraco(imagem), await classificarCena(imagem)].filter(Boolean);
@@ -89,4 +137,4 @@ self.onmessage = async ({ data: { id, acao, imagem } }) => {
       self.postMessage({ id, ok: { achados, ms: Math.round(performance.now() - t) } });
     }
   } catch (e) { self.postMessage({ id, erro: String(e?.message || e) }); }
-};
+}

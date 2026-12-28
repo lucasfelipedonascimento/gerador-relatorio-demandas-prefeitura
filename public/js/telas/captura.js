@@ -3,7 +3,7 @@ import { TIPOS, canvasParaBlob, el, metros, plural, textoEndereco } from '/js/ut
 import { avisar, botao, folha, icone, ir, voltar } from '/js/ui.js';
 import { apagarSessao, listarTodasOcorrencias, salvarOcorrencia, salvarSessao } from '/js/banco.js';
 import { acentuar, buscarEndereco } from '/js/enderecos.js';
-import { analisar, carregarIA } from '/js/ia.js';
+import { analisar, borrarRostos, carregarIA } from '/js/ia.js';
 import { agrupar, bairroDe, diaDe } from '/js/ocorrencias.js';
 
 const INTERVALO = 700; // ms entre análises
@@ -15,7 +15,7 @@ const RAIO_CONTINUO = 60; // m
 const PRECISAO_MAX = 60; // m: GPS pior que isso não registra sozinho
 const IDADE_MAX = 60000; // ms: posição velha demais não vale
 const PASSO_PERCURSO = 8; // m entre pontos do caminho
-const MARCAVEIS = ['buraco', 'lixo', 'entulho', 'mato', 'bueiro', 'iluminacao'];
+const MARCAVEIS = ['buraco', 'lixo', 'entulho', 'mato', 'bueiro', 'iluminacao', 'faixa', 'lombada', 'semaforo', 'sinalizacao'];
 
 const espera = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
@@ -202,7 +202,7 @@ export async function captura(raiz) {
         vistos.set(tipo, { quando: Date.now(), o: igual });
         // mesma ocorrência vista melhor: troca só a foto
         if (desta.includes(igual) && igual.origem === 'ia' && conf > igual.conf + 0.1) {
-          Object.assign(igual, { conf, caixa, foto: await canvasParaBlob(quadro, 0.75) });
+          Object.assign(igual, { conf, caixa, foto: await canvasParaBlob(await borrarRostos(quadro), 0.75) });
           await salvarOcorrencia(igual);
         }
         return;
@@ -213,7 +213,7 @@ export async function captura(raiz) {
     const o = {
       id: crypto.randomUUID(), sessao: sessao.id, tipo, conf, caixa, origem, t: Date.now(),
       lat: p?.lat ?? null, lon: p?.lon ?? null, precisao: p?.precisao ?? null,
-      endereco, foto: await canvasParaBlob(quadro, 0.75), obs: '', incluir: true,
+      endereco, foto: await canvasParaBlob(await borrarRostos(quadro), 0.75), obs: '', incluir: true,
     };
     await salvarSessao(sessao);
     await salvarOcorrencia(o);

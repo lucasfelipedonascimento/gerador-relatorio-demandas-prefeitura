@@ -1,7 +1,8 @@
 /** Dados de quem solicita, envio para o servidor e download do Word/PDF. */
-import { TIPOS, comprimir, data, digitos, el, formatarCep, plural, textoEndereco } from '/js/util.js';
+import { TIPOS, canvasParaBlob, comprimir, data, digitos, el, formatarCep, plural, textoEndereco, emCanvas } from '/js/util.js';
 import { avisar, botao, ir, svg, topo, voltar } from '/js/ui.js';
 import { consultarCep } from '/js/enderecos.js';
+import { borrarRostos } from '/js/ia.js';
 
 const MAX_FOTOS = 10;
 const LIMITE_ENVIO = 4_000_000; // a Vercel aceita cerca de 4,5 MB por requisição
@@ -164,10 +165,11 @@ export function dados(raiz, manual) {
         for (const a of arquivos) {
           if (fotos.length >= MAX_FOTOS) break;
           try {
-            const blob = await comprimir(a, PRESETS[0][0], PRESETS[0][1]);
+            const limpa = await borrarRostos(await emCanvas(a));
+            const blob = await canvasParaBlob(limpa, 0.82);
             if (fotos.length < MAX_FOTOS) fotos.push({ blob, url: URL.createObjectURL(blob) });
             desenharFotos();
-          } catch (_) { marcarErro('fotos', 'Não foi possível ler uma das imagens. Use JPG, PNG ou WebP.'); }
+          } catch (_) { marcarErro('fotos', 'Não foi possível preparar uma das imagens. Use JPG, PNG ou WebP; na primeira vez é preciso internet.'); }
         }
       },
     });

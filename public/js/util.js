@@ -20,6 +20,10 @@ export const TIPOS = {
   mato: { nome: 'Mato alto', curto: 'Mato alto', cor: '#2b7a35' },
   bueiro: { nome: 'Bueiro aberto ou danificado', curto: 'Bueiro', cor: '#1a5fa8' },
   iluminacao: { nome: 'Iluminação pública com defeito', curto: 'Iluminação', cor: '#7a6200' },
+  faixa: { nome: 'Faixa de pedestre apagada', curto: 'Faixa apagada', cor: '#a3195b' },
+  lombada: { nome: 'Lombada com pintura apagada', curto: 'Lombada apagada', cor: '#0f6b6b' },
+  semaforo: { nome: 'Pedido de instalação de semáforo', curto: 'Novo semáforo', cor: '#b01e1e' },
+  sinalizacao: { nome: 'Pedido de sinalização (placa, faixa ou lombada)', curto: 'Nova sinalização', cor: '#3b4cc0' },
   outro: { nome: 'Outro problema', curto: 'Outro', cor: '#4a5560' },
 };
 
@@ -45,7 +49,7 @@ export function textoEndereco(e, { cep = true } = {}) {
 export const canvasParaBlob = (c, q = 0.75) => new Promise((ok, falha) =>
   c.toBlob((b) => (b ? ok(b) : falha(new Error('Não foi possível gerar a imagem.'))), 'image/jpeg', q));
 
-async function carregarImagem(blob) {
+export async function carregarImagem(blob) {
   try { return await createImageBitmap(blob); } catch (_) { /* navegadores antigos: tenta <img> */ }
   const url = URL.createObjectURL(blob);
   try {
@@ -68,4 +72,33 @@ export async function comprimir(blob, maxPx, q, caixa = null) {
     g.strokeRect(caixa[0] * c.width, caixa[1] * c.height, caixa[2] * c.width, caixa[3] * c.height);
   }
   return canvasParaBlob(c, q);
+}
+
+/** Transforma cada caixa (0 a 1) num mosaico grosso, que não dá para desfazer. folga aumenta a caixa. */
+export function pixelar(canvas, caixas, folga = 0) {
+  const g = canvas.getContext('2d'), L = canvas.width, A = canvas.height;
+  for (const [cx, cy, cw, ch] of caixas) {
+    const x = Math.max(0, Math.floor((cx - cw * folga) * L)), y = Math.max(0, Math.floor((cy - ch * folga) * A));
+    const w = Math.min(L, Math.ceil((cx + cw * (1 + folga)) * L)) - x, h = Math.min(A, Math.ceil((cy + ch * (1 + folga)) * A)) - y;
+    if (w < 1 || h < 1) continue;
+    const bloco = Math.max(6, Math.max(w, h) / 8);
+    const pouco = document.createElement('canvas');
+    pouco.width = Math.max(1, Math.round(w / bloco)); pouco.height = Math.max(1, Math.round(h / bloco));
+    pouco.getContext('2d').drawImage(canvas, x, y, w, h, 0, 0, pouco.width, pouco.height);
+    g.imageSmoothingEnabled = false;
+    g.drawImage(pouco, 0, 0, pouco.width, pouco.height, x, y, w, h);
+    g.imageSmoothingEnabled = true;
+  }
+  return canvas;
+}
+
+/** Uma foto (arquivo ou blob) desenhada num canvas, com o maior lado limitado. */
+export async function emCanvas(blob, maxPx = 1600) {
+  const img = await carregarImagem(blob);
+  const esc = Math.min(1, maxPx / Math.max(img.width, img.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(img.width * esc); c.height = Math.round(img.height * esc);
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  if (img.close) img.close();
+  return c;
 }

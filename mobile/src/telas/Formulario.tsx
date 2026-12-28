@@ -4,7 +4,7 @@ import { Image, Pressable, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { MAX_FOTOS, consultarCep, digitos, formatarCep, textoDemanda, type Grupo } from '../dados';
-import { gerarDocumento, lembrados, lembrar, pedeServidor, salvarServidor, servidorSalvo, type Conteudo, type Documento, type Solicitante } from '../documento';
+import { gerarDocumento, lembrados, lembrar, pedeServidor, salvarServidor, semRostos, servidorSalvo, type Conteudo, type Documento, type Solicitante } from '../documento';
 import { Botao, Caixa, Campo, Cor, Opcoes, Topo, estilos } from '../ui';
 
 const ABERTURA = 'Solicito providências para os problemas abaixo, registrados por fotografia.';
@@ -186,8 +186,16 @@ export function Formulario({ grupos, voltar, pronto }: {
               <Botao rotulo={`Adicionar fotos (até ${MAX_FOTOS})`} variante="claro"
                 aoTocar={async () => {
                   const novas = await escolher(true);
-                  setFotos((l) => [...l, ...novas].slice(0, MAX_FOTOS));
                   setErros((e) => ({ ...e, fotos: '' }));
+                  try {
+                    for (const nova of novas) {
+                      const limpa = await semRostos(nova);
+                      setFotos((l) => [...l, limpa].slice(0, MAX_FOTOS));
+                    }
+                  } catch (e) {
+                    console.warn(e);
+                    setErros((e) => ({ ...e, fotos: 'Não foi possível preparar uma das fotos.' }));
+                  }
                 }} />
               {!!erros.fotos && <Text style={estilos.erro}>{erros.fotos}</Text>}
             </>

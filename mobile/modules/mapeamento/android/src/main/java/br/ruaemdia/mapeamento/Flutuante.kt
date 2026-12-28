@@ -168,9 +168,9 @@ class Flutuante(private val servico: MapeamentoService) {
     }
 
     @SuppressLint("ClickableViewAccessibility")
-    private fun mostrarPainel(conteudo: View) {
+    private fun mostrarPainel(conteudo: View, larguraMax: Int = 380) {
         fecharPainel()
-        val largura = minOf(c.resources.displayMetrics.widthPixels - c.dp(32), c.dp(380))
+        val largura = minOf(c.resources.displayMetrics.widthPixels - c.dp(32), c.dp(larguraMax))
         val cartao = FrameLayout(c).apply {
             background = c.forma(Cor.branco, 24, 1, Cor.linha)
             setPadding(c.dp(14), c.dp(14), c.dp(14), c.dp(14))
@@ -257,9 +257,12 @@ class Flutuante(private val servico: MapeamentoService) {
                 servico.marcar(tipo, quadro)
             }
         }
-        val linhas = botoes.chunked(2).map { c.linhaIgual(*it.toTypedArray()) }
+        // deitado a tela é baixa: painel mais largo e com quatro colunas para caber
+        val deitado = c.resources.displayMetrics.run { widthPixels > heightPixels }
+        val linhas = botoes.chunked(if (deitado) 4 else 2).map { c.linhaIgual(*it.toTypedArray()) }
         val cancelar = c.botao("Cancelar", Cor.branco, Cor.azul) { fecharPainel() }
-        mostrarPainel(c.coluna(c.texto("O que você viu?", 20f, forte = true), *linhas.toTypedArray(), cancelar))
+        val titulo = c.texto("O que você viu?", 20f, forte = true)
+        mostrarPainel(c.coluna(titulo, *linhas.toTypedArray(), cancelar), if (deitado) 560 else 380)
     }
 
     // ---------- aviso ----------

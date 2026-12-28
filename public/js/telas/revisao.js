@@ -5,6 +5,7 @@ import { apagarOcorrencia, apagarSessao, listarSessoes, listarTodasOcorrencias, 
 import { acentuar, buscarEndereco } from '/js/enderecos.js';
 import { SEM_BAIRRO, agrupar, bairroDe, diaDe, textoDia } from '/js/ocorrencias.js';
 import { criarMapa } from '/js/mapa.js';
+import { borrarArea } from '/js/borrar.js';
 import { pedido } from '/js/telas/documento.js';
 
 const doDia = async (dia) => (await listarTodasOcorrencias()).filter((o) => diaDe(o.t) === dia);
@@ -112,7 +113,17 @@ export async function revisao(raiz, dia, bairro) {
       el('div', { class: 'meio' },
         el('h2', {}, `${i + 1}. ${TIPOS[o.tipo].nome}`),
         el('p', {}, ruas.size > 1 && o.endereco ? `${o.endereco.rua}, ${numeroRua(o).toLowerCase()}` : o.endereco ? numeroRua(o) : 'Sem endereço: toque em Corrigir'),
-        el('button', { type: 'button', class: 'ligacao', 'aria-label': `Corrigir ${TIPOS[o.tipo].nome}`, onclick: () => corrigir(o) }, 'Corrigir')),
+        el('button', { type: 'button', class: 'ligacao', 'aria-label': `Corrigir ${TIPOS[o.tipo].nome}`, onclick: () => corrigir(o) }, 'Corrigir'),
+        el('button', {
+          type: 'button', class: 'ligacao', style: 'margin-left:8px', 'aria-label': `Borrar área da foto de ${TIPOS[o.tipo].nome}`,
+          onclick: async () => {
+            const nova = await borrarArea(o.foto);
+            if (!nova) return;
+            o.foto = nova;
+            await salvarOcorrencia(o);
+            desenhar();
+          },
+        }, 'Borrar área')),
       el('label', { class: 'caixa' }, el('input', {
         type: 'checkbox', checked: o.incluir, 'aria-label': `Incluir ${TIPOS[o.tipo].nome} no documento`,
         onchange: async (e) => { o.incluir = e.target.checked; atualizarBotao(); await salvarOcorrencia(o); },

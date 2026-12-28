@@ -9,6 +9,10 @@ export const TIPOS: Record<string, { nome: string; curto: string }> = {
   mato: { nome: 'Mato alto', curto: 'Mato alto' },
   bueiro: { nome: 'Bueiro aberto ou danificado', curto: 'Bueiro' },
   iluminacao: { nome: 'Iluminação pública com defeito', curto: 'Iluminação' },
+  faixa: { nome: 'Faixa de pedestre apagada', curto: 'Faixa apagada' },
+  lombada: { nome: 'Lombada com pintura apagada', curto: 'Lombada apagada' },
+  semaforo: { nome: 'Pedido de instalação de semáforo', curto: 'Novo semáforo' },
+  sinalizacao: { nome: 'Pedido de sinalização (placa, faixa ou lombada)', curto: 'Nova sinalização' },
 };
 
 export const MAX_FOTOS = 10;

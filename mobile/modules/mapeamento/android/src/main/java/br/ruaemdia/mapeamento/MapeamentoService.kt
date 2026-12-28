@@ -362,11 +362,11 @@ class MapeamentoService : LifecycleService(), LocationListener {
                 // mesma ocorrência vista melhor: troca só a foto
                 if (igual.origem == "ia" && a.conf > igual.conf + 0.1f) {
                     igual.conf = a.conf
-                    Registros.salvar(this, igual, marcado(quadro, a.caixa))
+                    Registros.salvar(this, igual, marcado(Rostos.borrar(this, quadro), a.caixa))
                 }
                 continue
             }
-            vistos[a.tipo] = Visto(agora, gravar(a.tipo, a.conf, "ia", marcado(quadro, a.caixa), pos))
+            vistos[a.tipo] = Visto(agora, gravar(a.tipo, a.conf, "ia", marcado(Rostos.borrar(this, quadro), a.caixa), pos))
         }
     }
 
@@ -416,7 +416,7 @@ class MapeamentoService : LifecycleService(), LocationListener {
         val pos = Estado.posicao.takeIf { Estado.gpsBom() }
         analise.execute {
             try {
-                gravar(tipo, 1f, "manual", quadro, pos)
+                gravar(tipo, 1f, "manual", Rostos.borrar(this, quadro), pos)
             } catch (e: Exception) {
                 Log.e(TAG, "falha ao salvar", e)
                 principal.post { flutuante?.avisar("Não foi possível salvar", "O celular pode estar sem espaço") }

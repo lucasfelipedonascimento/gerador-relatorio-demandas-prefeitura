@@ -46,6 +46,8 @@ declare class MapeamentoModule extends NativeModule {
   atualizarRegistro(id: string, correcao: Correcao): Promise<void>;
   apagarRegistro(id: string): Promise<void>;
   apagarRegistros(): Promise<void>;
+  borrarAreas(id: string, areas: number[][]): Promise<void>;
+  borrarRostos(uri: string): Promise<string>;
   pausar(valor: boolean): void;
   marcar(tipo: string): void;
   percurso(dia: string): Promise<[number, number][][]>;

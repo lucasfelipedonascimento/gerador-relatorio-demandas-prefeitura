@@ -2,6 +2,7 @@ package br.ruaemdia.mapeamento
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.util.AtomicFile
 import org.json.JSONArray
 import org.json.JSONObject
@@ -22,6 +23,10 @@ val TIPOS = linkedMapOf(
     "mato" to "Mato alto",
     "bueiro" to "Bueiro",
     "iluminacao" to "Iluminação",
+    "faixa" to "Faixa apagada",
+    "lombada" to "Lombada apagada",
+    "semaforo" to "Novo semáforo",
+    "sinalizacao" to "Nova sinalização",
 )
 
 fun metros(aLat: Double, aLon: Double, bLat: Double, bLon: Double): Double {
@@ -97,8 +102,9 @@ data class Registro(
     val origem: String,
     var obs: String = "",
     var incluir: Boolean = true,
+    var versao: Int = 0, // muda quando a foto é borrada: a tela não mostra a antiga guardada na memória
 ) {
-    fun foto(context: Context) = File(context.filesDir, "fotos/$id.jpg")
+    fun foto(context: Context) = File(context.filesDir, if (versao == 0) "fotos/$id.jpg" else "fotos/$id-$versao.jpg")
 }
 
 fun diaDe(t: Long): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(t))
@@ -131,6 +137,19 @@ object Registros {
         val l = carregar(context)
         if (l.none { it.id == registro.id }) l.add(registro)
         gravar(context, l)
+    }
+
+    /** Substitui a foto por uma alterada e apaga a anterior. */
+    @Synchronized
+    fun trocarFoto(context: Context, id: String, mudar: (Bitmap) -> Bitmap) {
+        val l = carregar(context)
+        val registro = l.firstOrNull { it.id == id } ?: return
+        val antiga = registro.foto(context)
+        val nova = mudar(BitmapFactory.decodeFile(antiga.path) ?: error("Foto ilegível."))
+        registro.versao++
+        registro.foto(context).outputStream().use { nova.compress(Bitmap.CompressFormat.JPEG, 85, it) }
+        gravar(context, l)
+        antiga.delete()
     }
 
     /** Correções feitas na revisão. */
@@ -174,7 +193,7 @@ object Registros {
     private fun paraJson(r: Registro) = JSONObject()
         .put("id", r.id).put("tipo", r.tipo).put("conf", r.conf.toDouble()).put("t", r.t)
         .put("lat", r.lat).put("lon", r.lon).put("origem", r.origem)
-        .put("obs", r.obs).put("incluir", r.incluir)
+        .put("obs", r.obs).put("incluir", r.incluir).put("versao", r.versao)
         .put("endereco", r.endereco?.let {
             JSONObject().put("rua", it.rua).put("numero", it.numero).put("bairro", it.bairro).put("cep", it.cep)
         })
@@ -189,6 +208,7 @@ object Registros {
         o.getString("origem"),
         o.optString("obs"),
         o.optBoolean("incluir", true),
+        o.optInt("versao"),
     )
 }
 
