@@ -3,7 +3,7 @@ import { useRef, useState } from 'react';
 import { Image, Pressable, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { MAX_FOTOS, consultarCep, digitos, formatarCep, textoDemanda, type Grupo } from '../dados';
+import { MAX_FOTOS, consultarCep, digitos, formatarCep, porRua, textoDemanda, type Grupo } from '../dados';
 import { gerarDocumento, lembrados, lembrar, pedeServidor, salvarServidor, semRostos, servidorSalvo, type Conteudo, type Documento, type Solicitante } from '../documento';
 import { Botao, Caixa, Campo, Cor, Opcoes, Topo, estilos } from '../ui';
 
@@ -38,7 +38,8 @@ function cpfValido(c: string) {
 /** Cada bairro vira um documento, com no máximo 10 fotos cada. */
 function emPartes(grupos: Grupo[]) {
   return grupos.flatMap(({ bairro, itens }) => {
-    const marcados = itens.filter((r) => r.incluir);
+    // mesma rua junta, no texto e nas fotos
+    const marcados = porRua(itens.filter((r) => r.incluir)).flat();
     const n = Math.ceil(marcados.length / MAX_FOTOS);
     return Array.from({ length: n }, (_, i) => ({
       titulo: n > 1 ? `${bairro} (${i + 1} de ${n})` : bairro,

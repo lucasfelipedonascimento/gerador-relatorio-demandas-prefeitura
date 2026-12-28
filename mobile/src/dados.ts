@@ -52,21 +52,33 @@ export function agrupar(registros: Registro[]): Grupo[] {
   return [...grupos.values()].sort((a, b) => b.dia.localeCompare(a.dia) || a.bairro.localeCompare(b.bairro));
 }
 
-function textoEndereco(r: Registro) {
-  return [
-    r.rua && (r.numero ? `${r.rua}, próximo ao nº ${r.numero}` : r.rua),
-    r.bairro,
-    r.cep && `CEP ${formatarCep(r.cep)}`,
-  ].filter(Boolean).join(', ');
+/** Junta os registros da mesma rua, na ordem em que cada rua aparece. */
+export function porRua(itens: Registro[]) {
+  const ruas = new Map<string, Registro[]>();
+  for (const r of itens) {
+    const chave = semAcento(`${r.rua}|${r.bairro}`);
+    ruas.set(chave, [...(ruas.get(chave) ?? []), r]);
+  }
+  return [...ruas.values()];
 }
 
+/** Um bloco por rua (nome, CEP e bairro) com os problemas em tópicos. */
 export function textoDemanda(abertura: string, itens: Registro[]) {
-  const linhas = itens.map((r, i) => {
-    const onde = textoEndereco(r)
-      || (r.lat !== null && r.lon !== null ? `coordenadas ${r.lat.toFixed(5)}, ${r.lon.toFixed(5)}` : 'local não informado');
-    return `${i + 1}. ${TIPOS[r.tipo].nome}: ${onde} (${data(r.quando)}).${r.obs ? ` Obs.: ${r.obs}` : ''}`;
+  let foto = 0; // mesma numeração das legendas
+  const blocos = porRua(itens).map((grupo) => {
+    // o IBGE não tem acentos: se algum registro já veio com a grafia correta, usa essa
+    const e = grupo.find((r) => /[^\x00-\x7f]/.test(r.rua || '')) ?? grupo[0];
+    const ceps = [...new Set(grupo.map((r) => r.cep).filter(Boolean))].map(formatarCep);
+    const titulo = [e.rua || 'Local sem rua identificada', ceps.length && `${ceps.length > 1 ? 'CEPs' : 'CEP'} ${ceps.join(' e ')}`, e.bairro]
+      .filter(Boolean).join(', ');
+    const topicos = grupo.map((r) => {
+      const coordenadas = r.lat !== null && r.lon !== null ? `coordenadas ${r.lat.toFixed(5)}, ${r.lon.toFixed(5)}` : 'local não informado';
+      const onde = !r.rua ? `, ${coordenadas}` : r.numero ? `, próximo ao nº ${r.numero}` : '';
+      return `- ${TIPOS[r.tipo].nome}${onde} (${data(r.quando)}, foto ${++foto}).${r.obs ? ` Obs.: ${r.obs}` : ''}`;
+    });
+    return [titulo, ...topicos].join('\n');
   });
-  return [abertura.trim(), ...linhas].join('\n');
+  return [abertura.trim(), ...blocos].join('\n\n');
 }
 
 export const legenda = (r: Registro, i: number) =>

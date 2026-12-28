@@ -12,7 +12,7 @@ export function Pronto({ documentos, voltar }: { documentos: Documento[]; voltar
   const compartilhar = (uri: string, mimeType: string) =>
     Sharing.shareAsync(uri, { mimeType }).catch(() => avisar('Não foi possível compartilhar.'));
   const { previa } = documentos[0];
-  const linhas = previa.demanda.split('\n');
+  const linhas = previa.demanda.split('\n').filter(Boolean);
   const papel = { fontFamily: Letra.normal, fontSize: 12, lineHeight: 17, color: Cor.tinta };
 
   return (
@@ -32,7 +32,7 @@ export function Pronto({ documentos, voltar }: { documentos: Documento[]; voltar
           <Text style={papel}><Text style={{ fontFamily: Letra.forte }}>Solicitante: </Text>{previa.solicitante}</Text>
           <Text style={papel}><Text style={{ fontFamily: Letra.forte }}>Nome: </Text>{previa.nome}</Text>
           <Text style={papel} numberOfLines={3}><Text style={{ fontFamily: Letra.forte }}>Demanda: </Text>{linhas[0]}</Text>
-          {linhas.slice(1, 3).map((l) => <Text key={l} style={papel} numberOfLines={1}>{l}</Text>)}
+          {linhas.slice(1, 3).map((l, i) => <Text key={i} style={papel} numberOfLines={1}>{l}</Text>)}
           <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
             {previa.fotos.map((f) => <Image key={f} source={{ uri: f }} style={{ flex: 1, aspectRatio: 1, borderRadius: 8 }} />)}
           </View>
