@@ -2,12 +2,12 @@
 import { TIPOS, canvasParaBlob, comprimir, data, digitos, el, formatarCep, plural, emCanvas } from '/js/util.js';
 import { avisar, botao, ir, svg, topo, voltar } from '/js/ui.js';
 import { consultarCep } from '/js/enderecos.js';
-import { agrupar } from '/js/ocorrencias.js';
+import { duplasDeRuas, porRua } from '/js/ocorrencias.js';
 import { borrarRostos } from '/js/ia.js';
 
 const MAX_FOTOS = 10;
 const LIMITE_ENVIO = 4_000_000; // a Vercel aceita cerca de 4,5 MB por requisição
-const PRESETS = [[1280, 0.72], [1000, 0.6], [800, 0.5], [640, 0.42]];
+const PRESETS = [[1280, 0.72], [1000, 0.6], [800, 0.5], [640, 0.42], [480, 0.42], [400, 0.38]];
 const GUARDADOS = 'rua-em-dia:dados';
 const ABERTURA = 'Solicito providências para os problemas abaixo, registrados por fotografia.';
 const REGIOES = Array.from({ length: 14 }, (_, i) => `${i + 1}ª Região`);
@@ -42,22 +42,15 @@ function lembrados() {
   try { return JSON.parse(localStorage.getItem(GUARDADOS)) || null; } catch (_) { return null; }
 }
 
-/** Divide cada bairro em partes de até 10 fotos: cada parte vira um documento. */
-function emDocumentos(grupos) {
-  return grupos.flatMap(({ bairro, itens: soltos }) => {
-    const itens = porRua(soltos).flat(); // mesma rua junta, no texto e nas fotos
-    const partes = Math.ceil(itens.length / MAX_FOTOS);
-    return Array.from({ length: partes }, (_, i) => ({
-      nome: partes > 1 ? `${bairro} (${i + 1} de ${partes})` : bairro,
-      itens: itens.slice(i * MAX_FOTOS, (i + 1) * MAX_FOTOS),
-    }));
-  });
-}
+const nomeRua = (itens) => itens[0].endereco?.rua || 'Sem rua identificada';
 
-/** Junta os registros da mesma rua, na ordem em que cada rua aparece. */
-function porRua(itens) {
-  const chave = (o) => `${o.endereco?.rua || ''}|${o.endereco?.bairro || ''}`.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-  return [...agrupar(itens, chave).values()];
+/** Um documento com tudo, ou vários com até 2 ruas próximas cada. O mapeamento não tem limite de 10 fotos. */
+function emDocumentos(grupos, separados) {
+  const itens = [...grupos].sort((a, b) => a.bairro.localeCompare(b.bairro)).flatMap((g) => g.itens);
+  // mesma rua junta, no texto e nas fotos
+  if (!separados) return [{ nome: null, itens: porRua(itens).flat() }];
+  const duplas = duplasDeRuas(itens);
+  return duplas.map((ruas) => ({ nome: duplas.length > 1 ? ruas.map(nomeRua).join(' e ') : null, itens: ruas.flat() }));
 }
 
 /** Um bloco por rua (nome, CEP e bairro) com os problemas em tópicos. */
@@ -103,7 +96,7 @@ export function dados(raiz, manual) {
   const guardado = lembrados();
   const salvo = rascunho || guardado;
   const fotos = []; // modo manual: {blob, url}
-  let printApp = null, quem = salvo?.solicitante || 'cidadao', vivo = true;
+  let printApp = null, quem = salvo?.solicitante || 'cidadao', vivo = true, separados = false;
   const campos = {};
 
   function campo(id, rotuloTexto, props = {}, ajuda = null, tag = 'input') {
@@ -203,6 +196,23 @@ export function dados(raiz, manual) {
     extras.push(el('details', {}, el('summary', {}, 'Ver o texto do documento'), abertura));
   }
 
+  // ---------- um documento ou vários ----------
+  const variasRuas = !manual && porRua(pedido.grupos.flatMap((g) => g.itens)).length > 2;
+  if (variasRuas) {
+    const nota = el('p', { class: 'pequeno suave' });
+    const modos = [[false, 'Um só'], [true, 'Separados']].map(([valorModo, texto]) => el('button', {
+      type: 'button', onclick: () => escolherModo(valorModo),
+    }, texto));
+    function escolherModo(novo) {
+      separados = novo;
+      modos.forEach((b, i) => b.setAttribute('aria-pressed', String(!!i === separados)));
+      const n = emDocumentos(pedido.grupos, separados).length;
+      nota.textContent = separados ? `${n} documentos, com até 2 ruas próximas em cada.` : 'Todas as ruas no mesmo documento.';
+    }
+    escolherModo(false);
+    extras.push(el('div', { class: 'campo' }, el('span', { style: 'font-weight:600' }, 'Documentos'), el('div', { class: 'abas' }, modos), nota));
+  }
+
   const nomePrint = el('span', {}, 'Adicionar o print');
   extras.push(el('details', {},
     el('summary', {}, 'Protocolo e print (opcional)'),
@@ -232,8 +242,8 @@ export function dados(raiz, manual) {
     if (manual) {
       if (valor('demanda').trim().length < 10) e.demanda = 'Descreva a demanda (mínimo de 10 letras).';
       if (!fotos.length) e.fotos = 'Adicione ao menos uma foto.';
-    } else if (documentos.some((d) => textoDemanda(valor('abertura'), d.itens).length > 5000)) {
-      e.abertura = 'O texto passou do limite. Encurte a abertura ou as observações.';
+    } else if (documentos.some((d) => textoDemanda(valor('abertura'), d.itens).length > 40000)) {
+      e.abertura = 'O texto passou do limite. Gere documentos separados ou encurte as observações.';
     }
     return e;
   }
@@ -248,7 +258,7 @@ export function dados(raiz, manual) {
     entrada.focus({ preventScroll: true });
   }
 
-  async function gerarUm(documento) {
+  async function gerarUm(documento, numero) {
     const itens = documento ? documento.itens : null;
     const { prontas, app } = await prepararImagens(itens ? itens.map((o) => ({ blob: o.foto, caixa: o.caixa })) : fotos, printApp);
     const fd = new FormData();
@@ -262,17 +272,25 @@ export function dados(raiz, manual) {
     });
     if (app) fd.append('print', app, 'print.jpg');
 
-    let resposta;
-    try { resposta = await fetch('/api/gerar', { method: 'POST', body: fd }); } catch (_) {
-      throw new Error('Sem internet. O documento precisa de conexão para ser gerado. Os registros continuam salvos.');
+    if (itens) fd.append('mapeado', '1');
+
+    // com muitas fotos, Word e PDF vêm em pedidos separados para caberem no limite do servidor
+    const json = {};
+    for (const formato of prontas.length > MAX_FOTOS ? ['docx', 'pdf'] : ['']) {
+      fd.set('formato', formato);
+      let resposta;
+      try { resposta = await fetch('/api/gerar', { method: 'POST', body: fd }); } catch (_) {
+        throw new Error('Sem internet. O documento precisa de conexão para ser gerado. Os registros continuam salvos.');
+      }
+      const parte = await resposta.json().catch(() => null);
+      if (!resposta.ok || !parte) {
+        if (parte?.errors) { mostrarErros(parte.errors); throw new Error(Object.values(parte.errors).join(' ')); }
+        if (resposta.status === 413) throw new Error('Os arquivos passaram do limite de envio. Gere documentos separados ou use menos fotos.');
+        throw new Error(parte?.error || 'Erro ao gerar o documento. Tente novamente.');
+      }
+      Object.assign(json, parte);
     }
-    const json = await resposta.json().catch(() => null);
-    if (!resposta.ok) {
-      if (json?.errors) { mostrarErros(json.errors); throw new Error(Object.values(json.errors).join(' ')); }
-      if (resposta.status === 413) throw new Error('Os arquivos passaram do limite de envio. Use menos fotos.');
-      throw new Error(json?.error || 'Erro ao gerar o documento. Tente novamente.');
-    }
-    const sufixo = documento ? `_${documento.nome.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '_').replace(/_+$/, '')}` : '';
+    const sufixo = documento?.nome ? `_${numero}_${documento.nome.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '_').slice(0, 60).replace(/_+$/, '')}` : '';
     const arquivo = (a, tipo) => new File([b64Blob(a.base64, tipo)], a.filename.replace(/(\.\w+)$/, `${sufixo}$1`), { type: tipo });
     return { pdf: arquivo(json.pdf, 'application/pdf'), docx: arquivo(json.docx, DOCX) };
   }
@@ -291,7 +309,7 @@ export function dados(raiz, manual) {
     ev.preventDefault();
     if (enviar.disabled) return;
     alerta.hidden = true;
-    const documentos = manual ? [null] : emDocumentos(pedido.grupos);
+    const documentos = manual ? [null] : emDocumentos(pedido.grupos, separados);
     const erros = validar(documentos);
     mostrarErros(erros);
     if (Object.keys(erros).length) return;
@@ -305,7 +323,7 @@ export function dados(raiz, manual) {
       const prontos = [];
       for (const [i, documento] of documentos.entries()) {
         enviar.textContent = documentos.length > 1 ? `Gerando ${i + 1} de ${documentos.length}…` : 'Gerando documento…';
-        const arquivos = await gerarUm(documento);
+        const arquivos = await gerarUm(documento, i + 1);
         const itens = documento?.itens;
         prontos.push({
           titulo: documento?.nome || 'Solicitação',

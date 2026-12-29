@@ -65,6 +65,42 @@ export function porRua(itens: Registro[]) {
   return [...ruas.values()];
 }
 
+/** Menor distância, em metros, entre um problema de uma rua e um da outra. */
+function distancia(a: Registro[], b: Registro[]) {
+  let menor = Infinity;
+  for (const p of a) {
+    for (const q of b) {
+      if (p.lat === null || p.lon === null || q.lat === null || q.lon === null) continue;
+      const x = (p.lon - q.lon) * Math.cos((p.lat * Math.PI) / 180);
+      menor = Math.min(menor, Math.hypot(p.lat - q.lat, x) * 111195);
+    }
+  }
+  return menor;
+}
+
+/**
+ * Ruas em duplas de vizinhas, para documentos com no máximo 2 ruas cada.
+ * Começa pela rua mais isolada, para ela não sobrar com um par distante.
+ */
+export function duplasDeRuas(itens: Registro[]) {
+  const todas = porRua(itens);
+  const temLocal = (rua: Registro[]) => rua.some((r) => r.lat !== null);
+  const restam = todas.filter(temLocal);
+  const duplas: Registro[][][] = [];
+  const maisPerto = (a: Registro[]) => restam.filter((b) => b !== a)
+    .map((b) => ({ a, b, d: distancia(a, b) }))
+    .reduce((m, x) => (x.d < m.d ? x : m));
+  while (restam.length > 1) {
+    const { a, b } = restam.map(maisPerto).reduce((m, x) => (x.d > m.d ? x : m));
+    duplas.push([a, b]);
+    restam.splice(restam.indexOf(a), 1);
+    restam.splice(restam.indexOf(b), 1);
+  }
+  const sobra = [...restam, ...todas.filter((r) => !temLocal(r))];
+  for (let i = 0; i < sobra.length; i += 2) duplas.push(sobra.slice(i, i + 2));
+  return duplas;
+}
+
 /** Um bloco por rua (nome, CEP e bairro) com os problemas em tópicos. */
 export function textoDemanda(abertura: string, itens: Registro[]) {
   let foto = 0; // mesma numeração das legendas

@@ -68,5 +68,5 @@ resposta da função). Os cabeçalhos COOP/COEP do `vercel.json` liberam a IA em
 - A IA erra: confira as fotos antes de gerar o documento. Mato alto ainda não foi validado.
 - Os endereços cobrem só João Pessoa.
 - As licenças das fotos usadas no treino precisam ser confirmadas antes de publicar (ver `public/modelos/LEIAME.md`).
-- A Vercel limita requisição e resposta a 4,5 MB: cada documento leva até 10 fotos, e o plano
-  gratuito (Hobby) não permite uso comercial.
+- A Vercel limita requisição e resposta a 4,5 MB. Do mapeamento, um documento leva até 200 fotos
+  (menores quanto mais forem); sem mapear, até 10. O plano gratuito (Hobby) não permite uso comercial.

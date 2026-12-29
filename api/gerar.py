@@ -35,9 +35,10 @@ def _isolamento(resp):
   return resp
 
 
-MAX_FOTOS = 10
+MAX_FOTOS = 10  # preenchimento sem mapear
+MAX_FOTOS_MAPEADO = 200  # documento gerado a partir do mapeamento
 LIMITE_RESPOSTA = 3_200_000  # bytes
-PRESETS = [(1100, 72), (900, 62), (720, 52), (600, 45)]
+PRESETS = [(1100, 72), (900, 62), (720, 52), (600, 45), (480, 42), (400, 38)]
 
 # Caminho absoluto robusto para a pasta public na raiz do projeto
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -90,7 +91,12 @@ def _muito_grande(_):
 @app.post("/gerar")
 @app.post("/api/gerar")
 def gerar():
-  dados, erros = validar_formulario(request.form)
+  mapeado = request.form.get("mapeado") == "1"
+  maximo = MAX_FOTOS_MAPEADO if mapeado else MAX_FOTOS
+  # documentos grandes vêm em dois pedidos (um por formato), para a resposta caber na Vercel
+  formato = request.form.get("formato")
+  formatos = [formato] if formato in ("docx", "pdf") else ["docx", "pdf"]
+  dados, erros = validar_formulario(request.form, 40_000 if mapeado else 5000)
 
   enviadas = [_arquivo_enviado(f) for f in request.files.getlist("fotos")]
   legendas = limpar_legendas(request.form.getlist("legendas"), len(enviadas))
@@ -98,24 +104,29 @@ def gerar():
   fotos_raw = [b for b in enviadas if b]
   if not fotos_raw:
     erros["fotos"] = "Envie ao menos uma foto da demanda."
-  elif len(fotos_raw) > MAX_FOTOS:
-    erros["fotos"] = f"Máximo de {MAX_FOTOS} fotos."
+  elif len(fotos_raw) > maximo:
+    erros["fotos"] = f"Máximo de {maximo} fotos."
   print_raw = _arquivo_enviado(request.files.get("print"))
 
   if erros:
     return jsonify(errors=erros), 400
 
-  resultado = None
+  arquivos = {}
   try:
-    for max_px, qualidade in PRESETS:
+    for i, (max_px, qualidade) in enumerate(PRESETS):
       fotos = [preparar_imagem(b, max_px, qualidade) for b in fotos_raw]
+      # nem monta o documento se só as fotos já não cabem
+      if i < len(PRESETS) - 1 and sum(len(f[0]) for f in fotos) * len(formatos) > LIMITE_RESPOSTA:
+        continue
       print_app = (
           preparar_imagem(print_raw, max_px, qualidade) if print_raw else None
       )
       docx_bytes = gerar_docx(dados, fotos, print_app, legendas)
-      pdf_bytes = docx_para_pdf(docx_bytes, f"Solicitação - {dados['nome']}")
-      resultado = (docx_bytes, pdf_bytes)
-      if len(docx_bytes) + len(pdf_bytes) <= LIMITE_RESPOSTA:
+      arquivos = {"docx": docx_bytes}
+      if "pdf" in formatos:
+        arquivos["pdf"] = docx_para_pdf(docx_bytes, f"Solicitação - {dados['nome']}")
+      arquivos = {f: arquivos[f] for f in formatos}
+      if sum(map(len, arquivos.values())) <= LIMITE_RESPOSTA:
         break
   except OSError:  # PIL: arquivo corrompido ou inválido
     return (
@@ -125,20 +136,18 @@ def gerar():
         400,
     )
 
-  docx_bytes, pdf_bytes = resultado
-  if len(docx_bytes) + len(pdf_bytes) > LIMITE_RESPOSTA * 1.3:
+  if sum(map(len, arquivos.values())) > LIMITE_RESPOSTA * 1.3:
     return (
-        jsonify(error="Arquivos muito grandes. Reduza a quantidade de fotos."),
+        jsonify(error="Arquivos muito grandes. Gere documentos separados ou desmarque fotos."),
         413,
     )
 
   hoje = datetime.now(timezone(timedelta(hours=-3))).strftime("%Y%m%d")
   base = f"Solicitacao_{_slug(dados['nome'])}_{hoje}"
   b64 = lambda b: base64.b64encode(b).decode("ascii")  # noqa: E731
-  return jsonify(
-      docx={"filename": f"{base}.docx", "base64": b64(docx_bytes)},
-      pdf={"filename": f"{base}.pdf", "base64": b64(pdf_bytes)},
-  )
+  return jsonify({
+      f: {"filename": f"{base}.{f}", "base64": b64(blob)} for f, blob in arquivos.items()
+  })
 
 
 @app.errorhandler(Exception)
