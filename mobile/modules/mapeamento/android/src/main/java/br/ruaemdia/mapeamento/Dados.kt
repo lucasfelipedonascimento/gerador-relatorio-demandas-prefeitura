@@ -32,6 +32,11 @@ val TIPOS = linkedMapOf(
     "sinalizacao" to "Nova sinalização",
     "pichacao" to "Pichação",
     "placa" to "Placa danificada",
+    "calcamento" to "Sem calçamento",
+    "calcada" to "Calçada",
+    "poda" to "Poda/galhos",
+    "alagamento" to "Alagamento",
+    "esgoto" to "Vazamento/esgoto",
 )
 
 fun metros(aLat: Double, aLon: Double, bLat: Double, bLon: Double): Double {

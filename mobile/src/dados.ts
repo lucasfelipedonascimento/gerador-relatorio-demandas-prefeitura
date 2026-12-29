@@ -16,6 +16,11 @@ export const TIPOS: Record<string, { nome: string; curto: string; experimental?:
   sinalizacao: { nome: 'Pedido de sinalização (placa, faixa ou lombada)', curto: 'Nova sinalização' },
   pichacao: { nome: 'Pichação', curto: 'Pichação', experimental: true },
   placa: { nome: 'Placa de trânsito danificada', curto: 'Placa danificada', experimental: true },
+  calcamento: { nome: 'Rua sem calçamento', curto: 'Sem calçamento', experimental: true },
+  calcada: { nome: 'Calçada quebrada ou inexistente', curto: 'Calçada' },
+  poda: { nome: 'Árvore caída ou galhos para coleta', curto: 'Poda/galhos', experimental: true },
+  alagamento: { nome: 'Alagamento ou água acumulada', curto: 'Alagamento', experimental: true },
+  esgoto: { nome: 'Vazamento de água ou esgoto', curto: 'Vazamento/esgoto' },
 };
 
 export const MAX_FOTOS = 10;

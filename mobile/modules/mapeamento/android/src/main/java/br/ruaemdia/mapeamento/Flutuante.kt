@@ -257,12 +257,12 @@ class Flutuante(private val servico: MapeamentoService) {
                 servico.marcar(tipo, quadro)
             }
         }
-        // deitado a tela é baixa: painel mais largo e com cinco colunas para caber
+        // deitado a tela é baixa: painel mais largo e com seis colunas para caber
         val deitado = c.resources.displayMetrics.run { widthPixels > heightPixels }
-        val linhas = botoes.chunked(if (deitado) 5 else 3).map { c.linhaIgual(*it.toTypedArray()) }
+        val linhas = botoes.chunked(if (deitado) 6 else 3).map { c.linhaIgual(*it.toTypedArray()) }
         val cancelar = c.botao("Cancelar", Cor.branco, Cor.azul) { fecharPainel() }
         val titulo = c.texto("O que você viu?", 20f, forte = true)
-        mostrarPainel(c.coluna(titulo, *linhas.toTypedArray(), cancelar), if (deitado) 560 else 380)
+        mostrarPainel(c.coluna(titulo, *linhas.toTypedArray(), cancelar), if (deitado) 660 else 380)
     }
 
     // ---------- aviso ----------

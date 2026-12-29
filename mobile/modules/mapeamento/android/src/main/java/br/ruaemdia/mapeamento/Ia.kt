@@ -10,6 +10,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
+import org.json.JSONArray
 import org.json.JSONObject
 import java.nio.FloatBuffer
 import kotlin.math.exp
@@ -29,6 +30,8 @@ private class Deteccao(val tipos: List<String>, val cortes: FloatArray, val soRu
 private val VIAS = Deteccao(listOf("buraco", "rachadura"), floatArrayOf(0.5f, 0.6f), soRua = true)
 // a classe de placa do cidade.onnx não é mais usada: o corte 2 nunca é alcançado
 private val CIDADE = Deteccao(listOf("pichacao", "placa"), floatArrayOf(0.7f, 2f), soRua = false)
+// entulho pequeno e distante, visto de carro ou moto (experimental): só a classe de entulho é usada
+private val ENTULHO = Deteccao(listOf("lixo", "entulho", "poda"), floatArrayOf(2f, 0.8f, 2f), soRua = false)
 // placa em duas etapas (experimental): um modelo acha a placa, outro diz se o recorte está danificado
 private const val LIMIAR_PLACA = 0.5f
 private const val LIMIAR_DANO = 0.8f
@@ -52,19 +55,53 @@ class Ia(context: Context) : AutoCloseable {
     private val faixa = abrir(context, "faixa.onnx")
     private val placa = abrir(context, "placa.onnx")
     private val estadoPlaca = abrir(context, "placa-estado.onnx")
+    private val entulho = abrir(context, "entulho.onnx")
     private val classes: List<String>
     private val frases: List<FloatArray>
     private val suave = Paint(Paint.FILTER_BITMAP_FLAG)
+
+    private class TipoNovo(val tipo: String, val corte: Double, val frases: List<FloatArray>)
+    private val normais: List<FloatArray>
+    private val novos: List<TipoNovo>
+    private val pedra: TipoNovo
+    private val naoPedra: List<FloatArray>
+    private val fracaoPedra: Double
 
     init {
         val json = JSONObject(context.assets.open("cena.json").bufferedReader().use { it.readText() })
         val c = json.getJSONArray("classes")
         val e = json.getJSONArray("emb")
         classes = List(c.length()) { c.getString(it) }
-        frases = List(e.length()) { i ->
-            val linha = e.getJSONArray(i)
-            FloatArray(linha.length()) { linha.getDouble(it).toFloat() }
+        frases = vetores(e)
+        val mais = JSONObject(context.assets.open("cena-novos.json").bufferedReader().use { it.readText() })
+        normais = vetores(mais.getJSONArray("normais"))
+        val p = mais.getJSONObject("pedra")
+        pedra = TipoNovo("pedra", p.getDouble("corte"), vetores(p.getJSONArray("emb")))
+        naoPedra = vetores(p.getJSONArray("contra"))
+        fracaoPedra = p.getDouble("fracao")
+        val t = mais.getJSONArray("tipos")
+        novos = List(t.length()) { i ->
+            val o = t.getJSONObject(i)
+            TipoNovo(o.getString("tipo"), o.getDouble("corte"), vetores(o.getJSONArray("emb")))
         }
+    }
+
+    private fun vetores(lista: JSONArray) = List(lista.length()) { i ->
+        val linha = lista.getJSONArray(i)
+        FloatArray(linha.length()) { linha.getDouble(it).toFloat() }
+    }
+
+    /** Semelhança da imagem com cada frase, virada em probabilidades. */
+    private fun probabilidades(e: FloatArray, norma: Double, lista: List<FloatArray>): DoubleArray {
+        val s = DoubleArray(lista.size) { f ->
+            var soma = 0.0
+            for (i in e.indices) soma += lista[f][i] * e[i]
+            100 * soma / norma
+        }
+        val topo = s.max()
+        val p = DoubleArray(s.size) { exp(s[it] - topo) }
+        val total = p.sum()
+        return DoubleArray(p.size) { p[it] / total }
     }
 
     private fun abrir(context: Context, nome: String) =
@@ -72,11 +109,31 @@ class Ia(context: Context) : AutoCloseable {
 
     fun analisar(imagem: Bitmap): List<Achado> {
         val doAsfalto = detectar(vias, imagem, VIAS)
+        val daCena = classificarCena(imagem)
+        // o detector de entulho só entra quando a cena não mostrou lixo nem entulho
+        val distante = if (daCena.any { it.tipo == "lixo" || it.tipo == "entulho" }) emptyList() else detectar(entulho, imagem, ENTULHO)
         // a ordem importa: a tela da câmera destaca o primeiro achado
-        return listOfNotNull(
-            doAsfalto.find { it.tipo == "buraco" }, classificarCena(imagem), acharFaixa(imagem),
-            doAsfalto.find { it.tipo == "rachadura" },
+        return listOfNotNull(doAsfalto.find { it.tipo == "buraco" }) + daCena + distante + listOfNotNull(
+            acharFaixa(imagem), doAsfalto.find { it.tipo == "rachadura" }?.takeUnless { ehParalelepipedo(imagem) },
         ) + detectar(cidade, imagem, CIDADE) + listOfNotNull(acharPlacaDanificada(imagem))
+    }
+
+    /** Olha de perto o chão (três quadrados pequenos na base). No paralelepípedo, a junta parece rachadura. */
+    private fun ehParalelepipedo(img: Bitmap): Boolean {
+        val m = (min(img.width, img.height) * fracaoPedra).toInt()
+        var soma = 0.0
+        for (x in listOf(0, (img.width - m) / 2, img.width - m)) {
+            val recorte = Bitmap.createScaledBitmap(Bitmap.createBitmap(img, x, img.height - m, m, m), LADO_CENA, LADO_CENA, true)
+            tensor(recorte, MEDIA, DESVIO).use { entrada ->
+                cena.run(mapOf("pixel_values" to entrada)).use { r ->
+                    val buffer = (r.get("image_embeds").get() as OnnxTensor).floatBuffer
+                    val e = FloatArray(buffer.remaining()).also { buffer.get(it) }
+                    val norma = sqrt(e.sumOf { (it * it).toDouble() })
+                    soma += probabilidades(e, norma, pedra.frases + naoPedra).take(pedra.frases.size).sum()
+                }
+            }
+        }
+        return soma / 3 >= pedra.corte
     }
 
     private fun tensor(quadrado: Bitmap, media: FloatArray, desvio: FloatArray): OnnxTensor {
@@ -223,32 +280,33 @@ class Ia(context: Context) : AutoCloseable {
         return xs.map { x -> Bitmap.createScaledBitmap(Bitmap.createBitmap(img, x, h - m, m, m), LADO_CENA, LADO_CENA, true) }
     }
 
-    private fun classificarCena(img: Bitmap): Achado? {
+    /** Lixo, entulho ou mato (só o mais provável) e os tipos novos, que são julgados um a um. */
+    private fun classificarCena(img: Bitmap): List<Achado> {
         val melhor = HashMap<String, Double>()
+        val dosNovos = HashMap<String, Double>()
         for (recorte in recortes(img)) {
             tensor(recorte, MEDIA, DESVIO).use { entrada ->
                 cena.run(mapOf("pixel_values" to entrada)).use { r ->
                     val buffer = (r.get("image_embeds").get() as OnnxTensor).floatBuffer
                     val e = FloatArray(buffer.remaining()).also { buffer.get(it) }
                     val norma = sqrt(e.sumOf { (it * it).toDouble() })
-                    val s = DoubleArray(frases.size) { f ->
-                        var soma = 0.0
-                        for (i in e.indices) soma += frases[f][i] * e[i]
-                        100 * soma / norma
-                    }
-                    val topo = s.max()
-                    val p = DoubleArray(s.size) { exp(s[it] - topo) }
-                    val total = p.sum()
+                    val p = probabilidades(e, norma, frases)
                     val soma = HashMap<String, Double>()
-                    p.forEachIndexed { i, v -> soma.merge(classes[i], v / total, Double::plus) }
+                    p.forEachIndexed { i, v -> soma.merge(classes[i], v, Double::plus) }
                     soma.forEach { (k, v) -> melhor.merge(k, v) { a, b -> max(a, b) } }
+                    // cada tipo novo disputa sozinho com as frases de sempre, sem mudar o resultado acima
+                    for (t in novos) {
+                        val v = probabilidades(e, norma, t.frases + frases + normais).take(t.frases.size).sum()
+                        dosNovos.merge(t.tipo, v) { a, b -> max(a, b) }
+                    }
                 }
             }
         }
         melhor.remove("nada")
         // lixo e entulho se confundem: fica só o mais provável
-        val (tipo, conf) = melhor.maxByOrNull { it.value } ?: return null
-        return if (conf >= LIMIAR_CENA) Achado(tipo, conf.toFloat(), null) else null
+        val principal = melhor.maxByOrNull { it.value }?.takeIf { it.value >= LIMIAR_CENA }
+        return listOfNotNull(principal?.let { Achado(it.key, it.value.toFloat(), null) }) +
+            novos.mapNotNull { t -> dosNovos[t.tipo]?.takeIf { it >= t.corte }?.let { Achado(t.tipo, it.toFloat(), null) } }
     }
 
     override fun close() {
@@ -258,6 +316,7 @@ class Ia(context: Context) : AutoCloseable {
         faixa.close()
         placa.close()
         estadoPlaca.close()
+        entulho.close()
         opcoes.close()
     }
 }

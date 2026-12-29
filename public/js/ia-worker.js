@@ -11,11 +11,13 @@ const LIMIAR_CENA = 0.6;
 const VIAS = { tipos: ['buraco', 'rachadura'], cortes: [0.5, 0.6], soRua: true };
 // a classe de placa do cidade.onnx não é mais usada: o corte 2 nunca é alcançado
 const CIDADE = { tipos: ['pichacao', 'placa'], cortes: [0.7, 2], soRua: false };
+// entulho pequeno e distante, visto de carro ou moto (experimental): só a classe de entulho é usada
+const ENTULHO = { tipos: ['lixo', 'entulho', 'poda'], cortes: [2, 0.8, 2], soRua: false };
 // placa em duas etapas (experimental): um modelo acha a placa, outro diz se o recorte está danificado
 const LIMIAR_PLACA = 0.5, LIMIAR_DANO = 0.8, LADO_RECORTE = 224, MARGEM_PLACA = 0.15;
 const LIMIAR_FAIXA = 0.8; // experimental: corte escolhido nas fotos de validação do treino
 
-let vias, cidade, cena, frases, rosto, faixa, placa, estadoPlaca;
+let vias, cidade, cena, frases, novos, rosto, faixa, placa, estadoPlaca, entulho;
 const LIMIAR_ROSTO = 0.5; // baixo de propósito: borrar um pouco a mais custa menos que mostrar um rosto
 const telaDet = new OffscreenCanvas(LADO, LADO).getContext('2d', { willReadFrequently: true });
 const telaCena = new OffscreenCanvas(LADO_CENA, LADO_CENA).getContext('2d', { willReadFrequently: true });
@@ -106,8 +108,16 @@ function recortes({ width: w, height: h }) {
   return w > 1.15 * h ? [[0, y, m], [(w - m) / 2, y, m], [w - m, y, m]] : [[0, y, m]];
 }
 
+/** Fração da semelhança que fica com as primeiras `n` frases da lista. */
+function parte(e, norma, lista, n) {
+  const s = lista.map((f) => 100 * f.reduce((acc, fx, i) => acc + fx * e[i], 0) / norma);
+  const topo = Math.max(...s), p = s.map((x) => Math.exp(x - topo));
+  return p.slice(0, n).reduce((a, b) => a + b, 0) / p.reduce((a, b) => a + b, 0);
+}
+
+/** Lixo, entulho ou mato (só o mais provável) e os tipos novos, que são julgados um a um. */
 async function classificarCena(img) {
-  const melhor = {};
+  const melhor = {}, dosNovos = {};
   for (const [x, y, m] of recortes(img)) {
     telaCena.drawImage(img, x, y, m, m, 0, 0, LADO_CENA, LADO_CENA);
     const e = (await cena.run({ pixel_values: tensor(telaCena, LADO_CENA, MEDIA, DESVIO) })).image_embeds.data;
@@ -117,11 +127,32 @@ async function classificarCena(img) {
     const soma = {};
     p.forEach((v, i) => { soma[frases.classes[i]] = (soma[frases.classes[i]] || 0) + v / total; });
     for (const k of Object.keys(soma)) melhor[k] = Math.max(melhor[k] || 0, soma[k]);
+    // cada tipo novo disputa sozinho com as frases de sempre, sem mudar o resultado acima
+    for (const t of novos.tipos) {
+      const v = parte(e, norma, [...t.emb, ...frases.emb, ...novos.normais], t.emb.length);
+      dosNovos[t.tipo] = Math.max(dosNovos[t.tipo] || 0, v);
+    }
   }
   delete melhor.nada;
   // lixo e entulho se confundem: fica só o mais provável
   const [tipo, conf] = Object.entries(melhor).sort((a, b) => b[1] - a[1])[0];
-  return conf >= LIMIAR_CENA ? { tipo, conf, caixa: null } : null;
+  return [
+    ...(conf >= LIMIAR_CENA ? [{ tipo, conf, caixa: null }] : []),
+    ...novos.tipos.filter((t) => dosNovos[t.tipo] >= t.corte).map((t) => ({ tipo: t.tipo, conf: dosNovos[t.tipo], caixa: null })),
+  ];
+}
+
+/** Olha de perto o chão (três quadrados pequenos na base). No paralelepípedo, a junta parece rachadura. */
+async function ehParalelepipedo(img) {
+  const { corte, fracao, emb, contra } = novos.pedra;
+  const { width: w, height: h } = img, m = Math.floor(Math.min(w, h) * fracao);
+  let soma = 0;
+  for (const x of [0, (w - m) / 2, w - m]) {
+    telaCena.drawImage(img, x, h - m, m, m, 0, 0, LADO_CENA, LADO_CENA);
+    const e = (await cena.run({ pixel_values: tensor(telaCena, LADO_CENA, MEDIA, DESVIO) })).image_embeds.data;
+    soma += parte(e, Math.hypot(...e), [...emb, ...contra], emb.length);
+  }
+  return soma / 3 >= corte;
 }
 
 /** Pedaços de 640 px que cobrem um lado, com sobra entre eles. */
@@ -181,21 +212,25 @@ self.onmessage = ({ data }) => { fila = fila.then(() => atender(data)); };
 async function atender({ id, acao, imagem }) {
   try {
     if (acao === 'carregar') {
-      const lido = [0, 0, 0, 0, 0, 0], total = 76.5e6; // tamanho somado dos seis modelos
+      const lido = [0, 0, 0, 0, 0, 0, 0], total = 91.9e6; // tamanho somado dos sete modelos
       const avisar = (i) => (n) => { lido[i] = n; self.postMessage({ progresso: Math.min(1, lido.reduce((a, b) => a + b) / total) }); };
-      const [a, b, c, d, g, h, f] = await Promise.all([
+      const [a, b, c, d, g, h, i, f, n] = await Promise.all([
         baixar('/modelos/vias.onnx', avisar(0)), baixar('/modelos/cena.onnx', avisar(1)),
         baixar('/modelos/faixa.onnx', avisar(2)), baixar('/modelos/cidade.onnx', avisar(3)),
         baixar('/modelos/placa.onnx', avisar(4)), baixar('/modelos/placa-estado.onnx', avisar(5)),
+        baixar('/modelos/entulho.onnx', avisar(6)),
         fetch('/modelos/cena.json').then((r) => r.json()),
+        fetch('/modelos/cena-novos.json').then((r) => r.json()),
       ]);
       frases = f;
+      novos = n;
       vias = await ort.InferenceSession.create(a, { executionProviders: ['wasm'] });
       cena = await ort.InferenceSession.create(b, { executionProviders: ['wasm'] });
       faixa = await ort.InferenceSession.create(c, { executionProviders: ['wasm'] });
       cidade = await ort.InferenceSession.create(d, { executionProviders: ['wasm'] });
       placa = await ort.InferenceSession.create(g, { executionProviders: ['wasm'] });
       estadoPlaca = await ort.InferenceSession.create(h, { executionProviders: ['wasm'] });
+      entulho = await ort.InferenceSession.create(i, { executionProviders: ['wasm'] });
       rosto ??= await ort.InferenceSession.create('/modelos/rosto.onnx', { executionProviders: ['wasm'] });
       self.postMessage({ id, ok: true });
     } else if (acao === 'rostos') {
@@ -205,9 +240,14 @@ async function atender({ id, acao, imagem }) {
     } else {
       const t = performance.now();
       const doAsfalto = await detectar(vias, imagem, VIAS);
-      const buraco = doAsfalto.find((a) => a.tipo === 'buraco'), rachadura = doAsfalto.find((a) => a.tipo === 'rachadura');
+      const buraco = doAsfalto.find((a) => a.tipo === 'buraco');
+      let rachadura = doAsfalto.find((a) => a.tipo === 'rachadura');
+      if (rachadura && await ehParalelepipedo(imagem)) rachadura = undefined;
+      const daCena = await classificarCena(imagem);
+      // o detector de entulho só entra quando a cena não mostrou lixo nem entulho
+      const distante = daCena.some((a) => a.tipo === 'lixo' || a.tipo === 'entulho') ? [] : await detectar(entulho, imagem, ENTULHO);
       // a ordem importa: a tela da câmera destaca o primeiro achado
-      const achados = [buraco, await classificarCena(imagem), await acharFaixa(imagem), rachadura,
+      const achados = [buraco, ...daCena, ...distante, await acharFaixa(imagem), rachadura,
         ...await detectar(cidade, imagem, CIDADE), await acharPlacaDanificada(imagem)].filter(Boolean);
       imagem.close();
       self.postMessage({ id, ok: { achados, ms: Math.round(performance.now() - t) } });
