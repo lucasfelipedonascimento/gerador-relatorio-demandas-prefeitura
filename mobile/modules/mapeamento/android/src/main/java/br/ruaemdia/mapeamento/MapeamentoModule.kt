@@ -92,6 +92,9 @@ class MapeamentoModule : Module() {
                     "manual" to (r.origem != "ia"),
                     "obs" to r.obs,
                     "incluir" to r.incluir,
+                    "urgente" to r.urgente,
+                    "escola" to r.escola,
+                    "resolvido" to r.resolvido.toDouble(),
                     "foto" to Uri.fromFile(r.foto(context)).toString(),
                 )
             }
@@ -108,6 +111,9 @@ class MapeamentoModule : Module() {
                 }
                 (m["obs"] as? String)?.let { r.obs = it }
                 (m["incluir"] as? Boolean)?.let { r.incluir = it }
+                (m["urgente"] as? Boolean)?.let { r.urgente = it }
+                (m["escola"] as? Boolean)?.let { r.escola = it }
+                (m["resolvido"] as? Number)?.let { r.resolvido = it.toLong() }
                 (m["lat"] as? Number)?.let { r.lat = it.toDouble() }
                 (m["lon"] as? Number)?.let { r.lon = it.toDouble() }
                 if (listOf("rua", "numero", "bairro", "cep").any { it in m }) {

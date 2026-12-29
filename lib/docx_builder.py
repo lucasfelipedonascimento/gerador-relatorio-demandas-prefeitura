@@ -263,7 +263,7 @@ def _resumo(word, doc):
     larguras = [26, (LARGURA - 66) * 0.46, (LARGURA - 66) * 0.54, 40]
     t = _tabela(word, len(doc["itens"]) + 1, larguras, (4, 3, 4))
     linhas = [("Nº", "Problema", "Local", "Foto")]
-    linhas += [(str(i["n"]), i["tipo"], i["local"], str(i["n"])) for i in doc["itens"]]
+    linhas += [(str(i["n"]), d.tipo_no_resumo(i), i["local"], str(i["n"])) for i in doc["itens"]]
     for y, (linha, valores) in enumerate(zip(t.rows, linhas)):
         _sem_quebra(linha, cabecalho=y == 0)
         for x, (cel, valor) in enumerate(zip(linha.cells, valores)):
@@ -297,6 +297,8 @@ def _cartao(cel, foto, item=None, legenda="", altura=200):
         _texto(p, f"  {item['tipo']}", 12, negrito=True)
         textos.append(p)
         textos.append(_par(cel, item["onde"], 10, negrito=True, antes=2))
+        if item["gravidade"]:
+            textos.append(_par(cel, item["gravidade"], 9, d.ALERTA, True, antes=1))
         detalhe = " · ".join(x for x in (item["quando"], f"já registrado em {item['anterior']}" if item["anterior"] else "", item["coord"] if item["rua"] else "") if x)
         if detalhe:
             textos.append(_par(cel, detalhe, 8.5, d.SUAVE, antes=1))

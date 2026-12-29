@@ -148,7 +148,7 @@ def _resumo(doc):
         return [_p(n, FORTE, 10, cor), _p(tipo, fonte, 10, cor), _p(local, fonte, 10, cor),
                 _p(foto, fonte, 10, d.SUAVE, alignment=2)]
     linhas = [linha("Nº", "Problema", "Local", "Foto", FORTE, d.SUAVE)]
-    linhas += [linha(i["n"], i["tipo"], i["local"], i["n"]) for i in doc["itens"]]
+    linhas += [linha(i["n"], d.tipo_no_resumo(i), i["local"], i["n"]) for i in doc["itens"]]
     return _tabela(linhas, [26, (LARGURA - 66) * 0.46, (LARGURA - 66) * 0.54, 40], [
         ("LINEBELOW", (0, 0), (-1, -1), 0.75, HexColor(d.LINHA)),
         ("LEFTPADDING", (0, 0), (-1, -1), 3), ("RIGHTPADDING", (0, 0), (-1, -1), 3),
@@ -176,6 +176,8 @@ class Cartao(Flowable):
             self.titulo = _p(item["tipo"], SEMI, 12, entre=1.15)
             self.titulo.wrap(interna - 24, 999)
             self.partes.append(_p(item["onde"], FORTE, 10))
+            if item["gravidade"]:
+                self.partes.append(_p(item["gravidade"], FORTE, 9, d.ALERTA))
             detalhe = " · ".join(x for x in (item["quando"], f"já registrado em {item['anterior']}" if item["anterior"] else "", item["coord"] if item["rua"] else "") if x)
             if detalhe:
                 self.partes.append(_p(detalhe, tam=8.5, cor=d.SUAVE))

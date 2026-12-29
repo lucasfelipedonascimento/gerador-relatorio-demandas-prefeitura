@@ -5,6 +5,7 @@ import { inicio, instalar, preparar } from '/js/telas/inicio.js';
 import { captura } from '/js/telas/captura.js';
 import { resumo, revisao } from '/js/telas/revisao.js';
 import { dados, pronto } from '/js/telas/documento.js';
+import { solicitacao, solicitacoes } from '/js/telas/solicitacoes.js';
 
 const ROTAS = [
   [/^$/, inicio],
@@ -15,6 +16,8 @@ const ROTAS = [
   [/^revisao\/([\d-]+)\/(.+)$/, revisao],
   [/^dados(\/manual)?$/, dados],
   [/^pronto$/, pronto],
+  [/^solicitacoes$/, solicitacoes],
+  [/^solicitacao\/([\d-]+)$/, solicitacao],
 ];
 
 let sair = null, vez = 0;

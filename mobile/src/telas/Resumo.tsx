@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import Mapeamento, { type Registro } from '../../modules/mapeamento';
 import { Mapa } from '../Mapa';
-import { agrupar, jaMapeados, plural, textoDia, type Grupo } from '../dados';
+import { agrupar, jaMapeados, plural, textoDia, vaiNoDocumento, type Grupo } from '../dados';
 import { Botao, Caixa, Cor, Icone, Voltar, avisar, estilos } from '../ui';
 
 /** Os problemas de um dia, por bairro. */
@@ -26,8 +26,8 @@ export function Resumo({ dia, registros, rodando, mudou, voltar, abrir, gerar }:
   }, [dia]);
 
   const grupos = agrupar(registros);
-  const escolhidos = grupos.filter((g) => !fora.has(g.chave) && g.itens.some((r) => r.incluir));
-  const fotos = escolhidos.reduce((s, g) => s + g.itens.filter((r) => r.incluir).length, 0);
+  const escolhidos = grupos.filter((g) => !fora.has(g.chave) && g.itens.some(vaiNoDocumento));
+  const fotos = escolhidos.reduce((s, g) => s + g.itens.filter(vaiNoDocumento).length, 0);
 
   // para treinar a IA: quem escolhe o destino do arquivo é a pessoa
   async function exportar() {

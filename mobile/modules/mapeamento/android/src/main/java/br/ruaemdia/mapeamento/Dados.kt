@@ -111,6 +111,9 @@ data class Registro(
     var tipoIA: String? = null, // o que a IA disse, antes de qualquer correção
     var caixa: List<Float>? = null, // x, y, largura e altura (0 a 1) do que a IA marcou
     var antigo: Boolean = false, // gravado antes da cópia limpa: a foto da IA pode ter o contorno
+    var urgente: Boolean = false,
+    var escola: Boolean = false, // perto de escola ou hospital
+    var resolvido: Long = 0, // quando foi marcado como resolvido; 0 = em aberto
 ) {
     fun foto(context: Context) = File(context.filesDir, if (versao == 0) "fotos/$id.jpg" else "fotos/$id-$versao.jpg")
 
@@ -215,6 +218,7 @@ object Registros {
         .put("obs", r.obs).put("incluir", r.incluir).put("versao", r.versao)
         .put("tipoIA", r.tipoIA).put("caixa", r.caixa?.let { c -> JSONArray(c.map { it.toDouble() }) })
         .put("antigo", r.antigo)
+        .put("urgente", r.urgente).put("escola", r.escola).put("resolvido", r.resolvido)
         .put("endereco", r.endereco?.let {
             JSONObject().put("rua", it.rua).put("numero", it.numero).put("bairro", it.bairro).put("cep", it.cep)
         })
@@ -233,6 +237,9 @@ object Registros {
         if (o.has("tipoIA")) o.getString("tipoIA") else null,
         o.optJSONArray("caixa")?.let { c -> List(c.length()) { c.getDouble(it).toFloat() } },
         o.optBoolean("antigo", !o.has("antigo")),
+        o.optBoolean("urgente"),
+        o.optBoolean("escola"),
+        o.optLong("resolvido"),
     )
 }
 

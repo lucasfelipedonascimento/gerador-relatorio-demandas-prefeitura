@@ -3,7 +3,7 @@ import { TIPOS, data, digitos, el, formatarCep, plural } from '/js/util.js';
 import { avisar, botao, folha, icone, ir, voltar } from '/js/ui.js';
 import { apagarOcorrencia, apagarSessao, listarSessoes, listarTodasOcorrencias, salvarOcorrencia } from '/js/banco.js';
 import { acentuar, buscarEndereco } from '/js/enderecos.js';
-import { SEM_BAIRRO, agrupar, bairroDe, diaDe, marcarAnteriores, textoDia } from '/js/ocorrencias.js';
+import { SEM_BAIRRO, agrupar, bairroDe, diaDe, marcarAnteriores, resolver, textoDia, textoGravidade } from '/js/ocorrencias.js';
 import { criarMapa } from '/js/mapa.js';
 import { borrarArea } from '/js/borrar.js';
 import { exportarZip } from '/js/exportar.js';
@@ -15,6 +15,7 @@ const jaMapeados = (itens) => {
   return n ? ` · ${plural(n, 'já mapeado antes', 'já mapeados antes')}` : '';
 };
 const comLocal = (o) => o.lat !== null;
+const vaiNoDocumento = (o) => o.incluir && !o.resolvido;
 
 export async function resumo(raiz, dia) {
   const lista = await doDia(dia);
@@ -22,26 +23,26 @@ export async function resumo(raiz, dia) {
   const grupos = agrupar(lista, bairroDe);
   const ids = new Set(lista.map((o) => o.sessao));
   const sessoes = (await listarSessoes()).filter((s) => ids.has(s.id));
-  const escolhidos = new Set([...grupos].filter(([, itens]) => itens.some((o) => o.incluir)).map(([b]) => b));
+  const escolhidos = new Set([...grupos].filter(([, itens]) => itens.some(vaiNoDocumento)).map(([b]) => b));
 
   const gerar = botao('', {
     onclick: () => {
       const selecao = [...grupos].filter(([b]) => escolhidos.has(b))
-        .map(([bairro, itens]) => ({ bairro, itens: itens.filter((o) => o.incluir) }))
+        .map(([bairro, itens]) => ({ bairro, itens: itens.filter(vaiNoDocumento) }))
         .filter((g) => g.itens.length);
       pedido.definir(selecao, `#/resumo/${dia}`);
       ir('#/dados');
     },
   });
   const atualizar = () => {
-    const n = [...escolhidos].reduce((s, b) => s + grupos.get(b).filter((o) => o.incluir).length, 0);
+    const n = [...escolhidos].reduce((s, b) => s + grupos.get(b).filter(vaiNoDocumento).length, 0);
     gerar.textContent = n ? `Gerar documento com ${plural(n, 'foto', 'fotos')}` : 'Escolha um bairro';
     gerar.disabled = !n;
   };
 
   const cartoes = [...grupos].map(([bairro, itens]) => {
     const ruas = new Set(itens.map((o) => o.endereco?.rua || '')).size;
-    const marcados = itens.filter((o) => o.incluir).length;
+    const marcados = itens.filter(vaiNoDocumento).length;
     return el('div', { class: 'cartao bairro' },
       el('label', { class: 'caixa' }, el('input', {
         type: 'checkbox', checked: escolhidos.has(bairro), disabled: !marcados, 'aria-label': `Incluir ${bairro}`,
@@ -102,13 +103,13 @@ export async function revisao(raiz, dia, bairro) {
   const cartoes = el('div', { style: 'display:flex;flex-direction:column;gap:12px' });
   const gerar = botao('', {
     onclick: () => {
-      const itens = lista.filter((o) => o.incluir);
+      const itens = lista.filter(vaiNoDocumento);
       pedido.definir([...agrupar(itens, bairroDe)].map(([b, i]) => ({ bairro: b, itens: i })), location.hash);
       ir('#/dados');
     },
   });
   const atualizarBotao = () => {
-    const n = lista.filter((o) => o.incluir).length;
+    const n = lista.filter(vaiNoDocumento).length;
     gerar.textContent = n ? `Gerar documento com ${plural(n, 'foto', 'fotos')}` : 'Marque um problema';
     gerar.disabled = !n;
   };
@@ -116,11 +117,13 @@ export async function revisao(raiz, dia, bairro) {
   const numeroRua = (o) => o.endereco?.numero ? `Próximo ao nº ${o.endereco.numero}` : 'Sem número';
 
   function desenhar() {
-    // os novos primeiro; os já mapeados em outro dia vão para o fim
+    // os novos primeiro; depois os já mapeados em outro dia e, no fim, os resolvidos
     marcarAnteriores(todas);
-    lista.sort((a, b) => !!a.antes - !!b.antes || a.t - b.t);
-    const antigos = lista.filter((o) => o.antes).length;
-    const secao = (texto) => el('h2', { class: 'subtitulo' }, texto);
+    const parte = (o) => (o.resolvido ? 2 : o.antes ? 1 : 0);
+    lista.sort((a, b) => parte(a) - parte(b) || a.t - b.t);
+    const SECOES = ['Novos', 'Já mapeados antes', 'Resolvidos'];
+    const secao = (n) => el('h2', { class: 'subtitulo' }, `${SECOES[n]} (${lista.filter((o) => parte(o) === n).length})`);
+    const separar = lista.some(parte);
     miniaturas.forEach(URL.revokeObjectURL);
     miniaturas = lista.map((o) => URL.createObjectURL(o.foto));
     const ruas = new Set(lista.map((o) => o.endereco?.rua || ''));
@@ -130,8 +133,7 @@ export async function revisao(raiz, dia, bairro) {
       ? `${primeiro.bairro || SEM_BAIRRO}, CEP ${formatarCep(primeiro.cep)}. Desmarque o que não for problema.`
       : 'Desmarque o que não for problema.';
     cartoes.replaceChildren(...lista.flatMap((o, i) => [
-      antigos && i === 0 && antigos < lista.length ? secao(`Novos (${lista.length - antigos})`) : null,
-      antigos && i === lista.length - antigos ? secao(`Já mapeados antes (${antigos})`) : null,
+      separar && (i === 0 || parte(o) !== parte(lista[i - 1])) ? secao(parte(o)) : null,
       el('div', { class: 'cartao ocorrencia' },
       el('img', { src: miniaturas[i], alt: `Foto de ${TIPOS[o.tipo].nome}` }),
       el('div', { class: 'meio' },
@@ -139,7 +141,9 @@ export async function revisao(raiz, dia, bairro) {
         el('p', {}, ruas.size > 1 && o.endereco ? `${o.endereco.rua}, ${numeroRua(o).toLowerCase()}` : o.endereco ? numeroRua(o) : 'Sem endereço: toque em Corrigir'),
         TIPOS[o.tipo].experimental && o.origem === 'ia'
           ? el('p', { class: 'pequeno suave' }, 'Detecção experimental. Se não for problema, desmarque.') : null,
-        o.antes ? el('p', { class: 'pequeno suave' }, `Já mapeado em ${data(o.antes)}.`) : null,
+        textoGravidade(o) ? el('p', { class: 'urgencia' }, textoGravidade(o)) : null,
+        o.resolvido ? el('p', { class: 'pequeno suave' }, `Resolvido em ${data(o.resolvido)}. Fica fora do documento.`)
+          : o.antes ? el('p', { class: 'pequeno suave' }, `Já mapeado em ${data(o.antes)}.`) : null,
         el('button', { type: 'button', class: 'ligacao', 'aria-label': `Corrigir ${TIPOS[o.tipo].nome}`, onclick: () => corrigir(o) }, 'Corrigir'),
         el('button', {
           type: 'button', class: 'ligacao', style: 'margin-left:8px', 'aria-label': `Borrar área da foto de ${TIPOS[o.tipo].nome}`,
@@ -151,7 +155,7 @@ export async function revisao(raiz, dia, bairro) {
             desenhar();
           },
         }, 'Borrar área')),
-      el('label', { class: 'caixa' }, el('input', {
+      o.resolvido ? null : el('label', { class: 'caixa' }, el('input', {
         type: 'checkbox', checked: o.incluir, 'aria-label': `Incluir ${TIPOS[o.tipo].nome} no documento`,
         onchange: async (e) => { o.incluir = e.target.checked; atualizarBotao(); await salvarOcorrencia(o); },
       })))]).filter(Boolean));
@@ -198,8 +202,18 @@ export async function revisao(raiz, dia, bairro) {
         campo('cep', 'CEP', formatarCep(e.cep), { inputMode: 'numeric', maxLength: 9 })),
       campo('bairro', 'Bairro', e.bairro, { maxLength: 100 }),
       campo('obs', 'Observação (opcional)', o.obs, { maxLength: 120 }),
+      el('label', { class: 'marcar-linha' }, el('input', { type: 'checkbox', name: 'urgente', checked: !!o.urgente }), 'É urgente'),
+      el('label', { class: 'marcar-linha' }, el('input', { type: 'checkbox', name: 'escola', checked: !!o.escola }), 'Perto de escola ou hospital'),
       comLocal(o) ? el('a', { class: 'botao texto', target: '_blank', rel: 'noopener', href: `https://www.google.com/maps/search/?api=1&query=${o.lat},${o.lon}` }, 'Ver no Google Maps') : null,
       el('button', { class: 'botao', type: 'submit' }, 'Salvar'),
+      botao(o.resolvido ? 'Reabrir: não foi resolvido' : 'Marcar como resolvido', {
+        onclick: async () => {
+          for (const x of resolver(todas, o, o.resolvido ? null : Date.now())) await salvarOcorrencia(x);
+          d.close();
+          desenhar();
+          desenharMapa(); // os números mudaram
+        },
+      }, 'claro'),
       botao('Apagar este registro', {
         onclick: async () => {
           if (!confirm('Apagar este registro e a foto?')) return;
@@ -218,6 +232,8 @@ export async function revisao(raiz, dia, bairro) {
       if (v.tipo !== o.tipo && o.origem === 'ia' && !o.tipoIA) o.tipoIA = o.tipo;
       o.tipo = v.tipo;
       o.obs = v.obs.trim();
+      o.urgente = !!v.urgente;
+      o.escola = !!v.escola;
       const endereco = { rua: v.rua.trim(), numero: digitos(v.numero), bairro: v.bairro.trim(), cep: digitos(v.cep), cidade: e.cidade || 'João Pessoa', uf: e.uf || 'PB' };
       o.endereco = endereco.rua || endereco.bairro ? endereco : null;
       await salvarOcorrencia(o);

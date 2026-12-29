@@ -2,6 +2,7 @@
 import { el, plural } from '/js/util.js';
 import { botao, icone, ir, logo, svg, topo, voltar } from '/js/ui.js';
 import { listarTodasOcorrencias } from '/js/banco.js';
+import { listarSolicitacoes } from '/js/historico.js';
 import { agrupar, bairroDe, diaDe, textoDia } from '/js/ocorrencias.js';
 import { carregarIA } from '/js/ia.js';
 import { carregarEnderecos } from '/js/enderecos.js';
@@ -16,6 +17,7 @@ const linha = (href, ic, titulo, sub) => el('li', {}, el('a', { href },
 export async function inicio(raiz) {
   const dias = agrupar(await listarTodasOcorrencias().catch(() => []), (o) => diaDe(o.t));
   const hoje = diaDe(Date.now());
+  const feitas = listarSolicitacoes();
   const linhasDias = [...dias.keys()].sort().reverse().map((dia) => {
     const lista = dias.get(dia);
     return linha(`#/resumo/${dia}`, 'pino', dia === hoje ? 'Mapeamento de hoje' : `Mapeamento de ${textoDia(dia)}`,
@@ -32,6 +34,8 @@ export async function inicio(raiz) {
       botao([icone('camera', 25), 'Começar a mapear'], { href: '#/preparar' }, 'sol destaque'),
       el('ul', { class: 'cartao linhas' },
         linhasDias,
+        feitas.length ? linha('#/solicitacoes', 'documento', 'Minhas solicitações',
+          `${plural(feitas.length, 'gerada', 'geradas')} · ${feitas.filter((s) => !s.protocolo).length} sem protocolo`) : null,
         linha('#/dados/manual', 'documento', 'Preencher sem mapear', 'Use fotos que você já tem'),
         instalado() ? null : linha('#/instalar', 'celular', 'Instalar no celular', 'Abre direto da tela inicial')),
       el('p', { class: 'pequeno suave centro fim' }, 'As fotos e os mapeamentos ficam só neste celular.')));
