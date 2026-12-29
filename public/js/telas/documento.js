@@ -2,7 +2,8 @@
 import { TIPOS, canvasParaBlob, comprimir, data, digitos, el, formatarCep, plural, emCanvas } from '/js/util.js';
 import { avisar, botao, folha, ir, svg, topo, voltar } from '/js/ui.js';
 import { consultarCep } from '/js/enderecos.js';
-import { duplasDeRuas, porRua } from '/js/ocorrencias.js';
+import { duplasDeRuas, porRua, textoGravidade } from '/js/ocorrencias.js';
+import { guardarSolicitacao } from '/js/historico.js';
 import { borrarRostos } from '/js/ia.js';
 
 const MAX_FOTOS = 10;
@@ -14,8 +15,8 @@ const REGIOES = Array.from({ length: 14 }, (_, i) => `${i + 1}ª Região`);
 
 /** O que será documentado; vem das telas de resumo e revisão. */
 export const pedido = {
-  grupos: [], origem: '#/',
-  definir(grupos, origem) { this.grupos = grupos; this.origem = origem; },
+  grupos: [], origem: '#/', abertura: '',
+  definir(grupos, origem, abertura = '') { this.grupos = grupos; this.origem = origem; this.abertura = abertura; },
 };
 let resultado = null; // só na memória: some ao recarregar a página
 let rascunho = null; // o que foi digitado, para não perder ao voltar de tela
@@ -64,7 +65,7 @@ function textoDemanda(abertura, itens) {
     const topicos = grupo.map((o) => {
       const coordenadas = o.lat !== null ? `coordenadas ${o.lat.toFixed(5)}, ${o.lon.toFixed(5)}` : 'local não informado';
       const onde = !o.endereco?.rua ? `, ${coordenadas}` : o.endereco.numero ? `, próximo ao nº ${o.endereco.numero}` : '';
-      return `- ${TIPOS[o.tipo].nome}${onde} (${data(o.t)}, foto ${++foto}).${o.antes ? ` Já registrado em ${data(o.antes)}.` : ''}${o.obs ? ` Obs.: ${o.obs}` : ''}`;
+      return `- ${TIPOS[o.tipo].nome}${onde} (${data(o.t)}, foto ${++foto}).${o.antes ? ` Já registrado em ${data(o.antes)}.` : ''}${o.urgente ? ' Urgente.' : ''}${o.escola ? ' Perto de escola ou hospital.' : ''}${o.obs ? ` Obs.: ${o.obs}` : ''}`;
     });
     return [titulo, ...topicos].join('\n');
   });
@@ -80,7 +81,7 @@ const legenda = (o, i) => {
 /** Os mesmos registros em campos separados, para o servidor montar o resumo e os cartões. */
 const ocorrencias = (itens) => JSON.stringify(itens.map((o) => ({
   tipo: TIPOS[o.tipo].nome, rua: o.endereco?.rua || '', numero: o.endereco?.numero || '', bairro: o.endereco?.bairro || '',
-  cep: o.endereco?.cep || '', quando: data(o.t), anterior: o.antes ? data(o.antes) : '', lat: o.lat, lon: o.lon, obs: o.obs || '',
+  cep: o.endereco?.cep || '', quando: data(o.t), anterior: o.antes ? data(o.antes) : '', lat: o.lat, lon: o.lon, obs: o.obs || '', gravidade: textoGravidade(o),
 })));
 
 const b64Blob = (b64, tipo) => new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], { type: tipo });
@@ -100,7 +101,11 @@ async function prepararImagens(fotos, print) {
 export function dados(raiz, manual) {
   if (!manual && !pedido.grupos.length) { ir('#/'); return undefined; }
   const guardado = lembrados();
-  const salvo = rascunho || guardado;
+  // o protocolo e o texto de abertura são de um pedido só: não passam para o próximo
+  const assunto = manual ? 'manual' : pedido.grupos.flatMap((g) => g.itens.map((o) => o.id)).join();
+  const salvo = rascunho
+    ? { ...rascunho, ...(rascunho.assunto === assunto ? {} : { protocolo: '', abertura: '' }) }
+    : guardado;
   const fotos = []; // modo manual: {blob, url}
   let printApp = null, quem = salvo?.solicitante || 'cidadao', vivo = true, separados = false;
   const campos = {};
@@ -198,7 +203,7 @@ export function dados(raiz, manual) {
     extras.push(campo('demanda', 'Descreva sua demanda', { maxLength: 5000 }, null, 'textarea'), caixa);
   } else {
     const abertura = campo('abertura', 'Texto de abertura', { maxLength: 1000 }, el('p', { class: 'pequeno suave' }, 'O resumo dos problemas, com os endereços, entra logo abaixo.'), 'textarea');
-    campos.abertura.entrada.value = rascunho?.abertura || ABERTURA;
+    campos.abertura.entrada.value = salvo?.abertura || pedido.abertura || ABERTURA;
     extras.push(el('details', {}, el('summary', {}, 'Ver o texto do documento'), abertura));
   }
 
@@ -342,7 +347,7 @@ export function dados(raiz, manual) {
     if (lembrar.checked) {
       localStorage.setItem(GUARDADOS, JSON.stringify({ solicitante: quem, ...Object.fromEntries(['regiao', 'nome', 'cpf', 'telefone', 'cep', 'endereco', 'bairro'].map((id) => [id, valor(id)])) }));
     }
-    rascunho = { solicitante: quem, ...Object.fromEntries(['regiao', 'nome', 'cpf', 'telefone', 'cep', 'endereco', 'bairro', 'protocolo', 'demanda', 'abertura'].filter((id) => campos[id]).map((id) => [id, valor(id)])) };
+    rascunho = { assunto, solicitante: quem, ...Object.fromEntries(['regiao', 'nome', 'cpf', 'telefone', 'cep', 'endereco', 'bairro', 'protocolo', 'demanda', 'abertura'].filter((id) => campos[id]).map((id) => [id, valor(id)])) };
     enviar.disabled = true;
     try {
       const prontos = [];
@@ -350,6 +355,10 @@ export function dados(raiz, manual) {
         enviar.textContent = documentos.length > 1 ? `Gerando ${i + 1} de ${documentos.length}…` : 'Gerando documento…';
         const arquivos = await gerarUm(documento, i + 1);
         const itens = documento?.itens;
+        guardarSolicitacao({
+          id: `${Date.now()}-${i}`, quando: Date.now(), protocolo: valor('protocolo').trim(),
+          ruas: itens ? porRua(itens).map(nomeRua) : [], registros: itens ? itens.map((o) => o.id) : [], total: itens?.length || 0,
+        });
         prontos.push({
           titulo: documento?.nome || 'Solicitação',
           solicitante: quem === 'cidadao' ? 'Cidadão(ã)' : `Conselheiro de Participação Popular, ${valor('regiao')}`,

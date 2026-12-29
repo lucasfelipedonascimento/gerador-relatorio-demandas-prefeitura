@@ -5,12 +5,13 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Mapeamento, { type Registro } from '../../modules/mapeamento';
 import { BorrarArea } from '../BorrarArea';
 import { Mapa } from '../Mapa';
-import { TIPOS, data, plural, acentuar, digitos, formatarCep, type Grupo } from '../dados';
+import { TIPOS, data, plural, acentuar, digitos, formatarCep, resolver, textoGravidade, vaiNoDocumento, type Grupo } from '../dados';
 import { Botao, Caixa, Campo, Cor, Folha, Opcoes, Voltar, avisar, estilos } from '../ui';
 
 /** Confere as fotos de um dia em um bairro antes de gerar o documento. */
-export function Revisao({ grupo, rodando, mudou, voltar, gerar }: {
+export function Revisao({ grupo, registros, rodando, mudou, voltar, gerar }: {
   grupo: Grupo;
+  registros: Registro[];
   rodando: boolean;
   mudou: () => Promise<void>;
   voltar: () => void;
@@ -21,10 +22,12 @@ export function Revisao({ grupo, rodando, mudou, voltar, gerar }: {
   const [ampliada, setAmpliada] = useState<string | null>(null);
   const [borrando, setBorrando] = useState<Registro | null>(null);
   const [percursos, setPercursos] = useState<[number, number][][]>([]);
-  const marcados = grupo.itens.filter((r) => r.incluir).length;
-  // os novos primeiro; os já mapeados em outro dia vão para o fim
-  const itens = [...grupo.itens].sort((a, b) => Number(!!a.antes) - Number(!!b.antes));
-  const antigos = itens.filter((r) => r.antes).length;
+  const marcados = grupo.itens.filter(vaiNoDocumento).length;
+  // os novos primeiro; depois os já mapeados em outro dia e, no fim, os resolvidos
+  const parte = (r: Registro) => (r.resolvido ? 2 : r.antes ? 1 : 0);
+  const itens = [...grupo.itens].sort((a, b) => parte(a) - parte(b));
+  const separar = itens.some(parte);
+  const secao = (n: number) => `${['Novos', 'Já mapeados antes', 'Resolvidos'][n]} (${itens.filter((r) => parte(r) === n).length})`;
 
   // o serviço ainda usa os registros enquanto mapeia
   const livre = () => {
@@ -81,8 +84,7 @@ export function Revisao({ grupo, rodando, mudou, voltar, gerar }: {
 
           {itens.map((r, i) => (
             <Fragment key={r.id}>
-            {!!antigos && i === 0 && antigos < itens.length && <Text style={estilos.subtitulo}>Novos ({itens.length - antigos})</Text>}
-            {!!antigos && i === itens.length - antigos && <Text style={estilos.subtitulo}>Já mapeados antes ({antigos})</Text>}
+            {separar && (i === 0 || parte(r) !== parte(itens[i - 1])) && <Text style={estilos.subtitulo}>{secao(parte(r))}</Text>}
             <View style={[estilos.cartao, estilos.linha, { padding: 10 }]}>
               <Pressable accessibilityLabel="Ampliar foto" onPress={() => setAmpliada(r.foto)}>
                 <Image source={{ uri: r.foto }} style={{ width: 84, height: 84, borderRadius: 12, backgroundColor: Cor.ceu }} />
@@ -92,7 +94,9 @@ export function Revisao({ grupo, rodando, mudou, voltar, gerar }: {
                 <Text style={estilos.suave}>
                   {r.rua ? `${r.rua}${r.numero ? `, próximo ao nº ${r.numero}` : ''}` : 'Sem endereço: toque em Corrigir'}
                 </Text>
-                {!!r.antes && <Text style={estilos.hora}>Já mapeado em {data(r.antes)}.</Text>}
+                {!!textoGravidade(r) && <Text style={estilos.erro}>{textoGravidade(r)}</Text>}
+                {r.resolvido ? <Text style={estilos.hora}>Resolvido em {data(r.resolvido)}. Fica fora do documento.</Text>
+                  : !!r.antes && <Text style={estilos.hora}>Já mapeado em {data(r.antes)}.</Text>}
                 {!!r.obs && <Text style={estilos.hora}>Obs.: {r.obs}</Text>}
                 {TIPOS[r.tipo].experimental && !r.manual && (
                   <Text style={estilos.hora}>Detecção experimental. Se não for problema, desmarque.</Text>
@@ -106,7 +110,7 @@ export function Revisao({ grupo, rodando, mudou, voltar, gerar }: {
                   </Pressable>
                 </View>
               </View>
-              <Caixa
+              {!r.resolvido && <Caixa
                 rotulo={`Incluir ${TIPOS[r.tipo].nome} no documento`}
                 marcada={r.incluir}
                 aoMudar={async (v) => {
@@ -114,7 +118,7 @@ export function Revisao({ grupo, rodando, mudou, voltar, gerar }: {
                   await Mapeamento.atualizarRegistro(r.id, { incluir: v });
                   await mudou();
                 }}
-              />
+              />}
             </View>
             </Fragment>
           ))}
@@ -128,7 +132,7 @@ export function Revisao({ grupo, rodando, mudou, voltar, gerar }: {
       </ScrollView>
 
       <Folha aberta={!!corrigindo} fechar={() => setCorrigindo(null)}>
-        {corrigindo && <Correcao registro={corrigindo} mudou={mudou} fechar={() => setCorrigindo(null)} />}
+        {corrigindo && <Correcao registro={corrigindo} registros={registros} mudou={mudou} fechar={() => setCorrigindo(null)} />}
       </Folha>
       {borrando && (
         <BorrarArea
@@ -148,7 +152,14 @@ export function Revisao({ grupo, rodando, mudou, voltar, gerar }: {
   );
 }
 
-function Correcao({ registro, mudou, fechar }: { registro: Registro; mudou: () => Promise<void>; fechar: () => void }) {
+function Correcao({ registro, registros, mudou, fechar }: {
+  registro: Registro;
+  registros: Registro[];
+  mudou: () => Promise<void>;
+  fechar: () => void;
+}) {
+  const [urgente, setUrgente] = useState(registro.urgente);
+  const [escola, setEscola] = useState(registro.escola);
   const [tipo, setTipo] = useState(registro.tipo);
   const [rua, setRua] = useState(registro.rua);
   const [numero, setNumero] = useState(registro.numero ? String(registro.numero) : '');
@@ -164,8 +175,16 @@ function Correcao({ registro, mudou, fechar }: { registro: Registro; mudou: () =
       cep: digitos(cep),
       bairro: bairro.trim(),
       obs: obs.trim(),
+      urgente,
+      escola,
     });
     fechar();
+    await mudou();
+  }
+
+  async function marcarResolvido() {
+    fechar();
+    await resolver(registros, registro, registro.resolvido ? 0 : Date.now());
     await mudou();
   }
 
@@ -193,11 +212,18 @@ function Correcao({ registro, mudou, fechar }: { registro: Registro; mudou: () =
       <Campo rotulo="CEP" value={cep} onChangeText={(v) => setCep(formatarCep(v))} keyboardType="number-pad" maxLength={9} />
       <Campo rotulo="Bairro" value={bairro} onChangeText={setBairro} maxLength={100} />
       <Campo rotulo="Observação (opcional)" value={obs} onChangeText={setObs} maxLength={120} />
+      {([['É urgente', urgente, setUrgente], ['Perto de escola ou hospital', escola, setEscola]] as const).map(([rotulo, valor, mudar]) => (
+        <View key={rotulo} style={estilos.linha}>
+          <Caixa rotulo={rotulo} marcada={valor} aoMudar={mudar} />
+          <Text style={[estilos.normal, { flex: 1 }]}>{rotulo}</Text>
+        </View>
+      ))}
       {registro.lat !== null && (
         <Botao rotulo="Ver no Google Maps" variante="texto"
           aoTocar={() => Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${registro.lat},${registro.lon}`)} />
       )}
       <Botao rotulo="Salvar" aoTocar={salvar} />
+      <Botao rotulo={registro.resolvido ? 'Reabrir: não foi resolvido' : 'Marcar como resolvido'} variante="claro" aoTocar={marcarResolvido} />
       <Botao rotulo="Apagar este registro" variante="perigo" aoTocar={apagar} />
     </>
   );

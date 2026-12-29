@@ -22,17 +22,34 @@ export function agrupar(lista, chave) {
 
 export const RAIO_MESMO_LOCAL = 20; // m: o mesmo tipo de problema nesse raio é o mesmo problema
 
+/** Urgência e proximidade de escola ou hospital, marcadas na revisão. */
+export const textoGravidade = (o) =>
+  [o.urgente && 'Urgente', o.escola && 'Perto de escola ou hospital'].filter(Boolean).join(' · ');
+
+const mesmoLocal = (a, b) => a.tipo === b.tipo && a.lat !== null && b.lat !== null
+  && metros(a.lat, a.lon, b.lat, b.lon) < RAIO_MESMO_LOCAL;
+
+/**
+ * Marca (ou reabre, com `quando` nulo) o registro e os outros do mesmo problema.
+ * Devolve os que mudaram, para salvar.
+ */
+export function resolver(todas, alvo, quando) {
+  const mudados = todas.filter((o) => o === alvo || (mesmoLocal(o, alvo) && (quando ? !o.resolvido : o.resolvido === alvo.resolvido)));
+  mudados.forEach((o) => { o.resolvido = quando; });
+  return mudados;
+}
+
 /**
  * Preenche `antes` com a data do primeiro registro do mesmo problema em um dia anterior.
- * Registro desmarcado não conta: foi alarme falso.
+ * Não conta registro desmarcado (foi alarme falso) nem resolvido antes deste dia (voltou: é novo).
  */
 export function marcarAnteriores(todas) {
   const vistos = [];
   for (const o of [...todas].sort((a, b) => a.t - b.t)) {
     o.antes = null;
     if (o.lat === null) continue;
-    const primeiro = vistos.find((v) => v.tipo === o.tipo && diaDe(v.t) < diaDe(o.t)
-      && metros(v.lat, v.lon, o.lat, o.lon) < RAIO_MESMO_LOCAL);
+    const primeiro = vistos.find((v) => mesmoLocal(v, o) && diaDe(v.t) < diaDe(o.t)
+      && !(v.resolvido && diaDe(v.resolvido) <= diaDe(o.t)));
     if (primeiro) o.antes = primeiro.t;
     if (o.incluir) vistos.push(o);
   }

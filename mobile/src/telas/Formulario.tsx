@@ -3,7 +3,8 @@ import { useRef, useState } from 'react';
 import { Image, Pressable, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { MAX_FOTOS, consultarCep, digitos, duplasDeRuas, formatarCep, porRua, textoDemanda, type Grupo } from '../dados';
+import { MAX_FOTOS, consultarCep, digitos, duplasDeRuas, formatarCep, porRua, textoDemanda, vaiNoDocumento, type Grupo } from '../dados';
+import { guardarSolicitacao } from '../historico';
 import { gerarDocumento, lembrados, lembrar, semRostos, type Conteudo, type Documento, type Solicitante } from '../documento';
 import { Botao, Caixa, Campo, Cor, Folha, Opcoes, Topo, estilos } from '../ui';
 
@@ -36,7 +37,7 @@ function cpfValido(c: string) {
 }
 
 const marcados = (grupos: Grupo[]) =>
-  [...grupos].sort((a, b) => a.bairro.localeCompare(b.bairro)).flatMap((g) => g.itens.filter((r) => r.incluir));
+  [...grupos].sort((a, b) => a.bairro.localeCompare(b.bairro)).flatMap((g) => g.itens.filter(vaiNoDocumento));
 
 /** Um documento com tudo, ou vários com até 2 ruas próximas cada. O mapeamento não tem limite de 10 fotos. */
 function emDocumentos(grupos: Grupo[], separados: boolean) {
@@ -50,8 +51,9 @@ function emDocumentos(grupos: Grupo[], separados: boolean) {
 }
 
 /** `grupos` vazio é o preenchimento sem mapear: texto e fotos da galeria. */
-export function Formulario({ grupos, voltar, pronto }: {
+export function Formulario({ grupos, aberturaInicial, voltar, pronto }: {
   grupos: Grupo[] | null;
+  aberturaInicial?: string;
   voltar: () => void;
   pronto: (documentos: Documento[]) => void;
 }) {
@@ -59,7 +61,7 @@ export function Formulario({ grupos, voltar, pronto }: {
   const [guardado] = useState(lembrados);
   const [quem, setQuem] = useState<Solicitante>(rascunho ?? guardado ?? VAZIO);
   const [lembrarDados, setLembrarDados] = useState(!!guardado);
-  const [abertura, setAbertura] = useState(ABERTURA);
+  const [abertura, setAbertura] = useState(aberturaInicial ?? ABERTURA);
   const [demanda, setDemanda] = useState('');
   const [fotos, setFotos] = useState<string[]>([]);
   const [protocolo, setProtocolo] = useState('');
@@ -140,6 +142,11 @@ export function Formulario({ grupos, voltar, pronto }: {
       for (const [i, p] of partes.entries()) {
         setSituacao(partes.length > 1 ? `Gerando ${i + 1} de ${partes.length}…` : 'Gerando documento…');
         prontos.push(await gerarDocumento(p.titulo, p.conteudo, dados, { abertura, protocolo, print }));
+        const itens = 'itens' in p.conteudo ? p.conteudo.itens : [];
+        guardarSolicitacao({
+          id: `${Date.now()}-${i}`, quando: Date.now(), protocolo: protocolo.trim(),
+          ruas: porRua(itens).map((r) => r[0].rua || 'Sem rua identificada'), registros: itens.map((r) => r.id), total: itens.length,
+        });
       }
       pronto(prontos);
     } catch (erro) {

@@ -9,6 +9,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import Mapeamento, { type Estado, type Registro } from './modules/mapeamento';
 import { agrupar, diaDe, marcarAnteriores, type Grupo } from './src/dados';
 import type { Documento } from './src/documento';
+import { listarSolicitacoes } from './src/historico';
 import { lerPermissoes, type Permissoes } from './src/permissoes';
 import { Formulario } from './src/telas/Formulario';
 import { Inicio } from './src/telas/Inicio';
@@ -17,16 +18,19 @@ import { Preparar } from './src/telas/Preparar';
 import { Pronto } from './src/telas/Pronto';
 import { Resumo } from './src/telas/Resumo';
 import { Revisao } from './src/telas/Revisao';
+import { Pedido, Solicitacoes } from './src/telas/Solicitacoes';
 import { avisar, estilos } from './src/ui';
 
 // Início → preparar → mapear → resumo do dia → revisão → formulário → documento.
 // A câmera, a IA, o GPS e o botão flutuante ficam no módulo nativo (modules/mapeamento).
 
 type Rota =
-  | { nome: 'inicio' | 'preparar' | 'mapear' | 'manual' }
+  | { nome: 'inicio' | 'preparar' | 'mapear' | 'manual' | 'solicitacoes' }
+  | { nome: 'solicitacao'; id: string }
   | { nome: 'resumo'; dia: string }
   | { nome: 'revisao'; chave: string }
   | { nome: 'dados'; chaves: string[] }
+  | { nome: 'reiterar'; itens: Registro[]; abertura: string }
   | { nome: 'pronto'; documentos: Documento[] };
 
 function Telas() {
@@ -114,6 +118,7 @@ function Telas() {
   }
 
   const chaves = (lista: Grupo[]) => lista.map((g) => g.chave);
+  const solicitacoes = listarSolicitacoes();
 
   switch (rota.nome) {
     case 'preparar':
@@ -137,6 +142,7 @@ function Telas() {
         <Revisao
           key={grupo.chave}
           grupo={grupo}
+          registros={lista}
           rodando={rodando}
           mudou={atualizar}
           voltar={voltar}
@@ -152,12 +158,39 @@ function Telas() {
           pronto={(documentos) => ir({ nome: 'pronto', documentos })}
         />
       );
+    case 'reiterar':
+      return (
+        <Formulario
+          grupos={agrupar(rota.itens)}
+          aberturaInicial={rota.abertura}
+          voltar={voltar}
+          pronto={(documentos) => ir({ nome: 'pronto', documentos })}
+        />
+      );
+    case 'solicitacoes':
+      return <Solicitacoes lista={solicitacoes} voltar={voltar} abrir={(id) => ir({ nome: 'solicitacao', id })} />;
+    case 'solicitacao': {
+      const pedido = solicitacoes.find((s) => s.id === rota.id);
+      return pedido ? (
+        <Pedido
+          key={pedido.id}
+          solicitacao={pedido}
+          registros={lista}
+          rodando={rodando}
+          mudou={atualizar}
+          voltar={voltar}
+          reiterar={(itens, abertura) => ir({ nome: 'reiterar', itens, abertura })}
+        />
+      ) : null;
+    }
     case 'pronto':
       return <Pronto documentos={rota.documentos} voltar={inicio} />;
     default:
       return (
         <Inicio
           registros={lista}
+          solicitacoes={solicitacoes}
+          abrirSolicitacoes={() => ir({ nome: 'solicitacoes' })}
           rodando={rodando}
           comecar={() => ir({ nome: rodando ? 'mapear' : 'preparar' })}
           abrirDia={(dia) => ir({ nome: 'resumo', dia })}

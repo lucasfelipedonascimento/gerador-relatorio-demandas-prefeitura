@@ -1,4 +1,4 @@
-import type { Registro } from '../modules/mapeamento';
+import Mapeamento, { type Registro } from '../modules/mapeamento';
 
 // Mesmas regras e textos do PWA (public/js).
 
@@ -57,17 +57,33 @@ export function agrupar(registros: Registro[]): Grupo[] {
 
 const RAIO_MESMO_LOCAL = 20; // m: o mesmo tipo de problema nesse raio é o mesmo problema
 
+/** Urgência e proximidade de escola ou hospital, marcadas na revisão. */
+export const textoGravidade = (r: Registro) =>
+  [r.urgente && 'Urgente', r.escola && 'Perto de escola ou hospital'].filter(Boolean).join(' · ');
+
+export const vaiNoDocumento = (r: Registro) => r.incluir && !r.resolvido;
+
+const mesmoLocal = (a: Registro, b: Registro) => a.tipo === b.tipo && a.lat !== null && a.lon !== null
+  && b.lat !== null && b.lon !== null && metros(a.lat, a.lon, b.lat, b.lon) < RAIO_MESMO_LOCAL;
+
+/** Marca (ou reabre, com `quando` zero) o registro e os outros do mesmo problema. */
+export async function resolver(todos: Registro[], alvo: Registro, quando: number) {
+  const mudados = todos.filter((r) => r.id === alvo.id
+    || (mesmoLocal(r, alvo) && (quando ? !r.resolvido : r.resolvido === alvo.resolvido)));
+  for (const r of mudados) await Mapeamento.atualizarRegistro(r.id, { resolvido: quando });
+}
+
 /**
  * Preenche `antes` com a data do primeiro registro do mesmo problema em um dia anterior.
- * Registro desmarcado não conta: foi alarme falso.
+ * Não conta registro desmarcado (foi alarme falso) nem resolvido antes deste dia (voltou: é novo).
  */
 export function marcarAnteriores(todos: Registro[]): Registro[] {
   const vistos: Registro[] = [];
   const datas = new Map<string, number>();
   for (const r of [...todos].sort((a, b) => a.quando - b.quando)) {
     if (r.lat === null || r.lon === null) continue;
-    const primeiro = vistos.find((v) => v.tipo === r.tipo && diaDe(v.quando) < diaDe(r.quando)
-      && metros(v.lat!, v.lon!, r.lat!, r.lon!) < RAIO_MESMO_LOCAL);
+    const primeiro = vistos.find((v) => mesmoLocal(v, r) && diaDe(v.quando) < diaDe(r.quando)
+      && !(v.resolvido && diaDe(v.resolvido) <= diaDe(r.quando)));
     if (primeiro) datas.set(r.id, primeiro.quando);
     if (r.incluir) vistos.push(r);
   }
@@ -142,7 +158,7 @@ export function textoDemanda(abertura: string, itens: Registro[]) {
     const topicos = grupo.map((r) => {
       const coordenadas = r.lat !== null && r.lon !== null ? `coordenadas ${r.lat.toFixed(5)}, ${r.lon.toFixed(5)}` : 'local não informado';
       const onde = !r.rua ? `, ${coordenadas}` : r.numero ? `, próximo ao nº ${r.numero}` : '';
-      return `- ${TIPOS[r.tipo].nome}${onde} (${data(r.quando)}, foto ${++foto}).${r.antes ? ` Já registrado em ${data(r.antes)}.` : ''}${r.obs ? ` Obs.: ${r.obs}` : ''}`;
+      return `- ${TIPOS[r.tipo].nome}${onde} (${data(r.quando)}, foto ${++foto}).${r.antes ? ` Já registrado em ${data(r.antes)}.` : ''}${r.urgente ? ' Urgente.' : ''}${r.escola ? ' Perto de escola ou hospital.' : ''}${r.obs ? ` Obs.: ${r.obs}` : ''}`;
     });
     return [titulo, ...topicos].join('\n');
   });

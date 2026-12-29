@@ -5,6 +5,7 @@ import { SvgXml } from 'react-native-svg';
 
 import type { Registro } from '../../modules/mapeamento';
 import { agrupar, diaDe, plural, textoDia } from '../dados';
+import type { Solicitacao } from '../historico';
 import { RUA } from '../ilustracao';
 import { Botao, Cor, Icone, Letra, Logo, estilos, type NomeIcone } from '../ui';
 
@@ -21,8 +22,10 @@ function Linha({ icone, titulo, sub, aoTocar }: { icone: NomeIcone; titulo: stri
   );
 }
 
-export function Inicio({ registros, rodando, comecar, abrirDia, manual }: {
+export function Inicio({ registros, solicitacoes, rodando, comecar, abrirDia, abrirSolicitacoes, manual }: {
   registros: Registro[];
+  solicitacoes: Solicitacao[];
+  abrirSolicitacoes: () => void;
   rodando: boolean;
   comecar: () => void;
   abrirDia: (dia: string) => void;
@@ -72,6 +75,10 @@ export function Inicio({ registros, rodando, comecar, abrirDia, manual }: {
               />
             );
           })}
+          {!!solicitacoes.length && (
+            <Linha icone="documento" titulo="Minhas solicitações" aoTocar={abrirSolicitacoes}
+              sub={`${plural(solicitacoes.length, 'gerada', 'geradas')} · ${solicitacoes.filter((s) => !s.protocolo).length} sem protocolo`} />
+          )}
           <Linha icone="documento" titulo="Preencher sem mapear" sub="Use fotos que você já tem" aoTocar={manual} />
         </View>
         <Text style={[estilos.hora, { textAlign: 'center' }]}>As fotos e os mapeamentos ficam só neste celular.</Text>

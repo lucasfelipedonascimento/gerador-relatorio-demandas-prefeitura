@@ -24,7 +24,7 @@ export async function captura(raiz) {
   const hoje = diaDe(sessao.inicio);
   const todas = await listarTodasOcorrencias().catch(() => []);
   const anteriores = todas.filter((o) => diaDe(o.t) === hoje);
-  const deOutrosDias = todas.filter((o) => diaDe(o.t) !== hoje && o.incluir && o.lat !== null);
+  const deOutrosDias = todas.filter((o) => diaDe(o.t) !== hoje && o.incluir && !o.resolvido && o.lat !== null);
   const desta = [];
 
   let vivo = true, stream = null, relogioGps = null, trava = null, iaPronta = false;

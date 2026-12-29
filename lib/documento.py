@@ -11,6 +11,7 @@ LOGO = os.path.join(ROOT, "assets", "logo.png")
 
 AZUL, AZUL_ESCURO, TINTA, SOL = "#1546d6", "#0b2f9e", "#0c1a3a", "#ffb81c"
 CEU, SUAVE, LINHA, FUNDO, FOTO = "#dbe7ff", "#47557a", "#cfdaf0", "#f3f6fc", "#e6ebf5"
+ALERTA = "#b3261e"
 
 LEMA = "Zeladoria urbana registrada por cidadãos"
 TITULO = "Solicitação de providências"
@@ -52,8 +53,14 @@ def ler_ocorrencias(bruto: str, total: int) -> list[dict]:
             "lat": _numero(i.get("lat"), 90),
             "lon": _numero(i.get("lon"), 180),
             "obs": texto("obs", 300),
+            "gravidade": texto("gravidade", 60),
         })
     return saida
+
+
+def tipo_no_resumo(item: dict) -> str:
+    g = item["gravidade"]
+    return f"{item['tipo']} ({g.replace(' · ', ', ').lower()})" if g else item["tipo"]
 
 
 def agrupar_por_rua(itens: list[dict]) -> list[dict]:

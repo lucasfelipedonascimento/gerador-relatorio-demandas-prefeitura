@@ -34,9 +34,14 @@ export type Registro = {
   foto: string;
   /** Data do primeiro registro do mesmo problema em um dia anterior; calculada na tela. */
   antes?: number;
+  urgente: boolean;
+  /** Perto de escola ou hospital. */
+  escola: boolean;
+  /** Quando foi marcado como resolvido; 0 enquanto está em aberto. */
+  resolvido: number;
 };
 
-export type Correcao = Partial<Pick<Registro, 'tipo' | 'obs' | 'incluir' | 'lat' | 'lon' | 'rua' | 'numero' | 'bairro' | 'cep'>>;
+export type Correcao = Partial<Pick<Registro, 'tipo' | 'obs' | 'incluir' | 'urgente' | 'escola' | 'resolvido' | 'lat' | 'lon' | 'rua' | 'numero' | 'bairro' | 'cep'>>;
 
 declare class MapeamentoModule extends NativeModule {
   podeSobrepor(): boolean;

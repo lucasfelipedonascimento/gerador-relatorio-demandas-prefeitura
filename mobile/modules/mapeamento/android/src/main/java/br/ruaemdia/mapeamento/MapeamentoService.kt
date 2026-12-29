@@ -409,7 +409,7 @@ class MapeamentoService : LifecycleService(), LocationListener {
         Estado.encontradas = hoje().size
         vibrar()
         val antigo = pos != null && Registros.todos(this).any {
-            it.tipo == tipo && it.incluir && diaDe(it.t) < diaDe(r.t) && perto(it, pos, RAIO_REPETIDO)
+            it.tipo == tipo && it.incluir && it.resolvido == 0L && diaDe(it.t) < diaDe(r.t) && perto(it, pos, RAIO_REPETIDO)
         }
         val aviso = if (antigo) "já mapeado antes" else "registrado"
         principal.post { flutuante?.avisar("${TIPOS[tipo]} $aviso", endereco?.bairro) }
