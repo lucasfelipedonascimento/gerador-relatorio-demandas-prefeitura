@@ -22,7 +22,9 @@ const espera = (ms) => new Promise((ok) => setTimeout(ok, ms));
 export async function captura(raiz) {
   const sessao = { id: crypto.randomUUID(), inicio: Date.now(), fim: null, percurso: [] };
   const hoje = diaDe(sessao.inicio);
-  const anteriores = (await listarTodasOcorrencias().catch(() => [])).filter((o) => diaDe(o.t) === hoje);
+  const todas = await listarTodasOcorrencias().catch(() => []);
+  const anteriores = todas.filter((o) => diaDe(o.t) === hoje);
+  const deOutrosDias = todas.filter((o) => diaDe(o.t) !== hoje && o.incluir && o.lat !== null);
   const desta = [];
 
   let vivo = true, stream = null, relogioGps = null, trava = null, iaPronta = false;
@@ -212,6 +214,7 @@ export async function captura(raiz) {
     if (p) endereco = await buscarEndereco(p.lat, p.lon).catch(() => null);
     const o = {
       id: crypto.randomUUID(), sessao: sessao.id, tipo, conf, caixa, origem, t: Date.now(),
+      tipoIA: origem === 'ia' ? tipo : null,
       lat: p?.lat ?? null, lon: p?.lon ?? null, precisao: p?.precisao ?? null,
       endereco, foto: await canvasParaBlob(await borrarRostos(quadro), 0.75), obs: '', incluir: true,
     };
@@ -224,7 +227,8 @@ export async function captura(raiz) {
       atualizarContagem();
       atualizarSituacao();
       navigator.vibrate?.(80);
-      avisar(`${TIPOS[tipo].curto} registrado`);
+      const antigo = p && deOutrosDias.some((x) => x.tipo === tipo && metros(x.lat, x.lon, p.lat, p.lon) < RAIO_REPETIDO);
+      avisar(`${TIPOS[tipo].curto} ${antigo ? 'já mapeado antes' : 'registrado'}`);
     }
     // o nome com acento depende da internet: completa depois, sem segurar o registro
     if (endereco) {

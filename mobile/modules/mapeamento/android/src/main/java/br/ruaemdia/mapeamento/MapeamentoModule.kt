@@ -101,7 +101,11 @@ class MapeamentoModule : Module() {
         AsyncFunction("atualizarRegistro") { id: String, m: Map<String, Any?> ->
             check(!Estado.rodando) { "Encerre o mapeamento antes de revisar." }
             Registros.editar(context, id) { r ->
-                (m["tipo"] as? String)?.takeIf { it in TIPOS }?.let { r.tipo = it }
+                (m["tipo"] as? String)?.takeIf { it in TIPOS }?.let {
+                    // registro antigo: guarda o que a IA tinha dito antes de trocar
+                    if (it != r.tipo && r.origem == "ia" && r.tipoIA == null) r.tipoIA = r.tipo
+                    r.tipo = it
+                }
                 (m["obs"] as? String)?.let { r.obs = it }
                 (m["incluir"] as? Boolean)?.let { r.incluir = it }
                 (m["lat"] as? Number)?.let { r.lat = it.toDouble() }
@@ -165,6 +169,8 @@ class MapeamentoModule : Module() {
                 mapOf("rua" to it.rua, "numero" to it.numero, "bairro" to it.bairro, "cep" to it.cep)
             }
         }
+
+        AsyncFunction("exportar") { dia: String -> Uri.fromFile(exportarDia(context, dia)).toString() }
 
         View(VisorView::class) {}
 

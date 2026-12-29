@@ -1,10 +1,11 @@
+import * as Sharing from 'expo-sharing';
 import { useEffect, useState } from 'react';
 import { Alert, Pressable, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import Mapeamento, { type Registro } from '../../modules/mapeamento';
 import { Mapa } from '../Mapa';
-import { agrupar, plural, textoDia, type Grupo } from '../dados';
+import { agrupar, jaMapeados, plural, textoDia, type Grupo } from '../dados';
 import { Botao, Caixa, Cor, Icone, Voltar, avisar, estilos } from '../ui';
 
 /** Os problemas de um dia, por bairro. */
@@ -27,6 +28,16 @@ export function Resumo({ dia, registros, rodando, mudou, voltar, abrir, gerar }:
   const grupos = agrupar(registros);
   const escolhidos = grupos.filter((g) => !fora.has(g.chave) && g.itens.some((r) => r.incluir));
   const fotos = escolhidos.reduce((s, g) => s + g.itens.filter((r) => r.incluir).length, 0);
+
+  // para treinar a IA: quem escolhe o destino do arquivo é a pessoa
+  async function exportar() {
+    try {
+      await Sharing.shareAsync(await Mapeamento.exportar(dia), { mimeType: 'application/zip' });
+    } catch (e) {
+      console.warn(e);
+      avisar('Não foi possível exportar.');
+    }
+  }
 
   function apagarDia() {
     if (rodando) return avisar('Encerre o mapeamento antes de apagar.');
@@ -56,7 +67,7 @@ export function Resumo({ dia, registros, rodando, mudou, voltar, abrir, gerar }:
           <Text style={estilos.titulo}>
             {plural(registros.length, 'problema', 'problemas')} em {plural(grupos.length, 'bairro', 'bairros')}
           </Text>
-          <Text style={estilos.suave}>{textoDia(dia)}. Toque para conferir as fotos.</Text>
+          <Text style={estilos.suave}>{textoDia(dia)}{jaMapeados(registros)}. Toque para conferir as fotos.</Text>
           {grupos.map((g) => {
             const ruas = new Set(g.itens.map((r) => r.rua)).size;
             return (
@@ -74,7 +85,7 @@ export function Resumo({ dia, registros, rodando, mudou, voltar, abrir, gerar }:
                 <Pressable accessibilityRole="button" style={[estilos.linha, { flex: 1, minHeight: 48 }]} onPress={() => abrir(g.chave)}>
                   <View style={estilos.duas}>
                     <Text style={[estilos.forte, { fontSize: 18 }]}>{g.bairro}</Text>
-                    <Text style={estilos.hora}>{plural(g.itens.length, 'problema', 'problemas')} em {plural(ruas, 'rua', 'ruas')}</Text>
+                    <Text style={estilos.hora}>{plural(g.itens.length, 'problema', 'problemas')} em {plural(ruas, 'rua', 'ruas')}{jaMapeados(g.itens)}</Text>
                   </View>
                   <Icone nome="seguir" tamanho={20} cor={Cor.tinta} />
                 </Pressable>
@@ -86,6 +97,7 @@ export function Resumo({ dia, registros, rodando, mudou, voltar, abrir, gerar }:
             apagado={!fotos}
             aoTocar={() => (fotos ? gerar(escolhidos) : avisar('Escolha ao menos um bairro.'))}
           />
+          <Botao rotulo="Exportar fotos e correções" variante="claro" aoTocar={exportar} />
           <Botao rotulo="Apagar os registros deste dia" variante="perigo" aoTocar={apagarDia} />
         </View>
       </ScrollView>

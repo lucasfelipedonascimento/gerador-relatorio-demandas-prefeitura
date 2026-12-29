@@ -9,13 +9,18 @@ const MEDIA = [0.48145466, 0.4578275, 0.40821073], DESVIO = [0.26862954, 0.26130
 const LIMIAR_CENA = 0.6;
 // cortes escolhidos nas fotos de validação do treino, na ordem das classes de cada modelo
 const VIAS = { tipos: ['buraco', 'rachadura'], cortes: [0.5, 0.6], soRua: true };
-const CIDADE = { tipos: ['pichacao', 'placa'], cortes: [0.7, 0.7], soRua: false };
+// a classe de placa do cidade.onnx não é mais usada: o corte 2 nunca é alcançado
+const CIDADE = { tipos: ['pichacao', 'placa'], cortes: [0.7, 2], soRua: false };
+// placa em duas etapas (experimental): um modelo acha a placa, outro diz se o recorte está danificado
+const LIMIAR_PLACA = 0.5, LIMIAR_DANO = 0.8, LADO_RECORTE = 224, MARGEM_PLACA = 0.15;
 const LIMIAR_FAIXA = 0.8; // experimental: corte escolhido nas fotos de validação do treino
 
-let vias, cidade, cena, frases, rosto, faixa;
+let vias, cidade, cena, frases, rosto, faixa, placa, estadoPlaca;
 const LIMIAR_ROSTO = 0.5; // baixo de propósito: borrar um pouco a mais custa menos que mostrar um rosto
 const telaDet = new OffscreenCanvas(LADO, LADO).getContext('2d', { willReadFrequently: true });
 const telaCena = new OffscreenCanvas(LADO_CENA, LADO_CENA).getContext('2d', { willReadFrequently: true });
+const telaPlaca = new OffscreenCanvas(LADO_RECORTE, LADO_RECORTE).getContext('2d', { willReadFrequently: true });
+telaPlaca.imageSmoothingQuality = 'high'; // o recorte pode ser bem maior que 224 px
 
 function tensor(ctx, lado, media, desvio) {
   const px = ctx.getImageData(0, 0, lado, lado).data, n = lado * lado, v = new Float32Array(3 * n);
@@ -60,6 +65,39 @@ async function acharFaixa(img) {
   const x = Math.max(0, ((cx - cw / 2) * LADO - dx) / w), y = Math.max(0, ((cy - ch / 2) * LADO - dy) / h);
   const larg = Math.min(1 - x, (cw * LADO) / w), alt = Math.min(1 - y, (ch * LADO) / h);
   return { tipo: 'faixa', conf, caixa: [x, (topo + y * alto) / img.height, larg, (alt * alto) / img.height] };
+}
+
+/** Sobreposição de duas caixas [x1, y1, x2, y2]: área comum dividida pela área total. */
+function sobreposicao(a, b) {
+  const i = Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
+  const u = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - i;
+  return u > 0 ? i / u : 0;
+}
+
+/** Placa de trânsito danificada (experimental). Olha cada placa achada e devolve a de maior chance de dano. */
+async function acharPlacaDanificada(img) {
+  telaDet.drawImage(img, 0, 0, img.width, img.height, 0, 0, LADO, LADO);
+  const { notas, caixas } = await placa.run({ images: tensor(telaDet, LADO, [0, 0, 0], [1, 1, 1]) });
+  const candidatas = [...notas.data.keys()].filter((i) => notas.data[i] >= LIMIAR_PLACA)
+    .sort((a, b) => notas.data[b] - notas.data[a]);
+  const vistas = [];
+  let melhor = null;
+  for (const i of candidatas) {
+    const [cx, cy, cw, ch] = caixas.data.subarray(i * 4, i * 4 + 4);
+    const q = [Math.max(cx - cw / 2, 0), Math.max(cy - ch / 2, 0), Math.min(cx + cw / 2, 1), Math.min(cy + ch / 2, 1)];
+    if (vistas.some((o) => sobreposicao(q, o) >= 0.5)) continue; // a mesma placa de novo
+    vistas.push(q);
+    // recorte com 15% de folga, como no treino
+    const mx = (q[2] - q[0]) * MARGEM_PLACA, my = (q[3] - q[1]) * MARGEM_PLACA;
+    const x1 = Math.floor(Math.max(q[0] - mx, 0) * img.width), y1 = Math.floor(Math.max(q[1] - my, 0) * img.height);
+    const x2 = Math.min(Math.floor(Math.min(q[2] + mx, 1) * img.width) + 1, img.width);
+    const y2 = Math.min(Math.floor(Math.min(q[3] + my, 1) * img.height) + 1, img.height);
+    telaPlaca.drawImage(img, x1, y1, x2 - x1, y2 - y1, 0, 0, LADO_RECORTE, LADO_RECORTE);
+    const { dano } = await estadoPlaca.run({ images: tensor(telaPlaca, LADO_RECORTE, [0, 0, 0], [1, 1, 1]) });
+    const conf = dano.data[0];
+    if (conf >= LIMIAR_DANO && conf > (melhor?.conf ?? 0)) melhor = { tipo: 'placa', conf, caixa: [q[0], q[1], q[2] - q[0], q[3] - q[1]] };
+  }
+  return melhor;
 }
 
 /** Recortes quadrados encostados na base da imagem, onde ficam a rua e a calçada. */
@@ -143,11 +181,12 @@ self.onmessage = ({ data }) => { fila = fila.then(() => atender(data)); };
 async function atender({ id, acao, imagem }) {
   try {
     if (acao === 'carregar') {
-      const lido = [0, 0, 0, 0], total = 55.1e6; // tamanho somado dos quatro modelos
+      const lido = [0, 0, 0, 0, 0, 0], total = 76.5e6; // tamanho somado dos seis modelos
       const avisar = (i) => (n) => { lido[i] = n; self.postMessage({ progresso: Math.min(1, lido.reduce((a, b) => a + b) / total) }); };
-      const [a, b, c, d, f] = await Promise.all([
+      const [a, b, c, d, g, h, f] = await Promise.all([
         baixar('/modelos/vias.onnx', avisar(0)), baixar('/modelos/cena.onnx', avisar(1)),
         baixar('/modelos/faixa.onnx', avisar(2)), baixar('/modelos/cidade.onnx', avisar(3)),
+        baixar('/modelos/placa.onnx', avisar(4)), baixar('/modelos/placa-estado.onnx', avisar(5)),
         fetch('/modelos/cena.json').then((r) => r.json()),
       ]);
       frases = f;
@@ -155,6 +194,8 @@ async function atender({ id, acao, imagem }) {
       cena = await ort.InferenceSession.create(b, { executionProviders: ['wasm'] });
       faixa = await ort.InferenceSession.create(c, { executionProviders: ['wasm'] });
       cidade = await ort.InferenceSession.create(d, { executionProviders: ['wasm'] });
+      placa = await ort.InferenceSession.create(g, { executionProviders: ['wasm'] });
+      estadoPlaca = await ort.InferenceSession.create(h, { executionProviders: ['wasm'] });
       rosto ??= await ort.InferenceSession.create('/modelos/rosto.onnx', { executionProviders: ['wasm'] });
       self.postMessage({ id, ok: true });
     } else if (acao === 'rostos') {
@@ -167,7 +208,7 @@ async function atender({ id, acao, imagem }) {
       const buraco = doAsfalto.find((a) => a.tipo === 'buraco'), rachadura = doAsfalto.find((a) => a.tipo === 'rachadura');
       // a ordem importa: a tela da câmera destaca o primeiro achado
       const achados = [buraco, await classificarCena(imagem), await acharFaixa(imagem), rachadura,
-        ...await detectar(cidade, imagem, CIDADE)].filter(Boolean);
+        ...await detectar(cidade, imagem, CIDADE), await acharPlacaDanificada(imagem)].filter(Boolean);
       imagem.close();
       self.postMessage({ id, ok: { achados, ms: Math.round(performance.now() - t) } });
     }

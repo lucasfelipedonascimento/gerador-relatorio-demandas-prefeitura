@@ -27,7 +27,13 @@ private const val LIMIAR_FAIXA = 0.8f // experimental: corte escolhido nas fotos
 // detectores de várias classes: cortes escolhidos na validação do treino, na ordem das classes do modelo
 private class Deteccao(val tipos: List<String>, val cortes: FloatArray, val soRua: Boolean)
 private val VIAS = Deteccao(listOf("buraco", "rachadura"), floatArrayOf(0.5f, 0.6f), soRua = true)
-private val CIDADE = Deteccao(listOf("pichacao", "placa"), floatArrayOf(0.7f, 0.7f), soRua = false)
+// a classe de placa do cidade.onnx não é mais usada: o corte 2 nunca é alcançado
+private val CIDADE = Deteccao(listOf("pichacao", "placa"), floatArrayOf(0.7f, 2f), soRua = false)
+// placa em duas etapas (experimental): um modelo acha a placa, outro diz se o recorte está danificado
+private const val LIMIAR_PLACA = 0.5f
+private const val LIMIAR_DANO = 0.8f
+private const val LADO_RECORTE = 224
+private const val MARGEM_PLACA = 0.15f
 private val ZERO = floatArrayOf(0f, 0f, 0f)
 private val UM = floatArrayOf(1f, 1f, 1f)
 private val MEDIA = floatArrayOf(0.48145466f, 0.4578275f, 0.40821073f)
@@ -44,6 +50,8 @@ class Ia(context: Context) : AutoCloseable {
     private val cidade = abrir(context, "cidade.onnx")
     private val cena = abrir(context, "cena.onnx")
     private val faixa = abrir(context, "faixa.onnx")
+    private val placa = abrir(context, "placa.onnx")
+    private val estadoPlaca = abrir(context, "placa-estado.onnx")
     private val classes: List<String>
     private val frases: List<FloatArray>
     private val suave = Paint(Paint.FILTER_BITMAP_FLAG)
@@ -68,7 +76,7 @@ class Ia(context: Context) : AutoCloseable {
         return listOfNotNull(
             doAsfalto.find { it.tipo == "buraco" }, classificarCena(imagem), acharFaixa(imagem),
             doAsfalto.find { it.tipo == "rachadura" },
-        ) + detectar(cidade, imagem, CIDADE)
+        ) + detectar(cidade, imagem, CIDADE) + listOfNotNull(acharPlacaDanificada(imagem))
     }
 
     private fun tensor(quadrado: Bitmap, media: FloatArray, desvio: FloatArray): OnnxTensor {
@@ -157,6 +165,55 @@ class Ia(context: Context) : AutoCloseable {
         }
     }
 
+    /** Sobreposição de duas caixas: área comum dividida pela área total. */
+    private fun sobreposicao(a: RectF, b: RectF): Float {
+        val i = max(0f, min(a.right, b.right) - max(a.left, b.left)) * max(0f, min(a.bottom, b.bottom) - max(a.top, b.top))
+        val u = a.width() * a.height() + b.width() * b.height() - i
+        return if (u > 0) i / u else 0f
+    }
+
+    /** Placa de trânsito danificada (experimental). Olha cada placa achada e devolve a de maior chance de dano. */
+    private fun acharPlacaDanificada(img: Bitmap): Achado? {
+        val tela = Bitmap.createBitmap(LADO, LADO, Bitmap.Config.ARGB_8888)
+        Canvas(tela).drawBitmap(img, null, Rect(0, 0, LADO, LADO), suave)
+        val candidatas = tensor(tela, ZERO, UM).use { entrada ->
+            placa.run(mapOf("images" to entrada)).use { r ->
+                val notas = (r.get("notas").get() as OnnxTensor).floatBuffer
+                val caixas = (r.get("caixas").get() as OnnxTensor).floatBuffer
+                (0 until notas.remaining()).filter { notas.get(it) >= LIMIAR_PLACA }
+                    .sortedByDescending { notas.get(it) }
+                    .map { i ->
+                        val cx = caixas.get(i * 4)
+                        val cy = caixas.get(i * 4 + 1)
+                        val cw = caixas.get(i * 4 + 2)
+                        val ch = caixas.get(i * 4 + 3)
+                        RectF(max(cx - cw / 2, 0f), max(cy - ch / 2, 0f), min(cx + cw / 2, 1f), min(cy + ch / 2, 1f))
+                    }
+            }
+        }
+        val vistas = ArrayList<RectF>()
+        var melhor: Achado? = null
+        for (q in candidatas) {
+            if (vistas.any { sobreposicao(q, it) >= 0.5f }) continue // a mesma placa de novo
+            vistas.add(q)
+            // recorte com 15% de folga, como no treino
+            val mx = q.width() * MARGEM_PLACA
+            val my = q.height() * MARGEM_PLACA
+            val x1 = (max(q.left - mx, 0f) * img.width).toInt()
+            val y1 = (max(q.top - my, 0f) * img.height).toInt()
+            val x2 = min((min(q.right + mx, 1f) * img.width).toInt() + 1, img.width)
+            val y2 = min((min(q.bottom + my, 1f) * img.height).toInt() + 1, img.height)
+            if (x2 <= x1 || y2 <= y1) continue
+            val recorte = Bitmap.createBitmap(LADO_RECORTE, LADO_RECORTE, Bitmap.Config.ARGB_8888)
+            Canvas(recorte).drawBitmap(img, Rect(x1, y1, x2, y2), Rect(0, 0, LADO_RECORTE, LADO_RECORTE), suave)
+            val conf = tensor(recorte, ZERO, UM).use { entrada ->
+                estadoPlaca.run(mapOf("images" to entrada)).use { r -> (r.get("dano").get() as OnnxTensor).floatBuffer.get(0) }
+            }
+            if (conf >= LIMIAR_DANO && conf > (melhor?.conf ?: 0f)) melhor = Achado("placa", conf, q)
+        }
+        return melhor
+    }
+
     /** Recortes quadrados encostados na base da imagem, onde ficam a rua e a calçada. */
     private fun recortes(img: Bitmap): List<Bitmap> {
         val w = img.width
@@ -199,6 +256,8 @@ class Ia(context: Context) : AutoCloseable {
         cidade.close()
         cena.close()
         faixa.close()
+        placa.close()
+        estadoPlaca.close()
         opcoes.close()
     }
 }

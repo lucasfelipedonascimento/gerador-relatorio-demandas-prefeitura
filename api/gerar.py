@@ -16,8 +16,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from flask import Flask, jsonify, request, send_from_directory  # noqa: E402
 
 from lib.docx_builder import gerar_docx, preparar_imagem  # noqa: E402
-from lib.pdf_builder import docx_para_pdf  # noqa: E402
-from lib.validators import limpar_legendas, validar_formulario  # noqa: E402
+from lib.documento import ler_ocorrencias, montar  # noqa: E402
+from lib.pdf_builder import gerar_pdf  # noqa: E402
+from lib.validators import limpar_legendas, limpar_texto, validar_formulario  # noqa: E402
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 5 * 1024 * 1024  # Limite de 5 MB
@@ -107,6 +108,9 @@ def gerar():
   elif len(fotos_raw) > maximo:
     erros["fotos"] = f"Máximo de {maximo} fotos."
   print_raw = _arquivo_enviado(request.files.get("print"))
+  # registros do mapeamento; apps antigos mandam só o texto em "demanda"
+  ocorrencias = ler_ocorrencias(request.form.get("ocorrencias"), len(fotos_raw)) if mapeado else []
+  abertura = limpar_texto(request.form.get("abertura", ""), multilinha=True)[:1000]
 
   if erros:
     return jsonify(errors=erros), 400
@@ -121,11 +125,9 @@ def gerar():
       print_app = (
           preparar_imagem(print_raw, max_px, qualidade) if print_raw else None
       )
-      docx_bytes = gerar_docx(dados, fotos, print_app, legendas)
-      arquivos = {"docx": docx_bytes}
-      if "pdf" in formatos:
-        arquivos["pdf"] = docx_para_pdf(docx_bytes, f"Solicitação - {dados['nome']}")
-      arquivos = {f: arquivos[f] for f in formatos}
+      doc = montar(dados, fotos, print_app, legendas, abertura, ocorrencias)
+      geradores = {"docx": gerar_docx, "pdf": gerar_pdf}
+      arquivos = {f: geradores[f](doc) for f in formatos}
       if sum(map(len, arquivos.values())) <= LIMITE_RESPOSTA:
         break
   except OSError:  # PIL: arquivo corrompido ou inválido

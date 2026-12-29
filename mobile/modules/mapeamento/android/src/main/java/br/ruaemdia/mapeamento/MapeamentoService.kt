@@ -362,11 +362,15 @@ class MapeamentoService : LifecycleService(), LocationListener {
                 // mesma ocorrência vista melhor: troca só a foto
                 if (igual.origem == "ia" && a.conf > igual.conf + 0.1f) {
                     igual.conf = a.conf
-                    Registros.salvar(this, igual, marcado(Rostos.borrar(this, quadro), a.caixa))
+                    igual.tipoIA = a.tipo
+                    igual.antigo = false
+                    igual.caixa = a.caixa?.let(::lados)
+                    val limpa = Rostos.borrar(this, quadro)
+                    Registros.salvar(this, igual, marcado(limpa, a.caixa), limpa.takeIf { a.caixa != null })
                 }
                 continue
             }
-            vistos[a.tipo] = Visto(agora, gravar(a.tipo, a.conf, "ia", marcado(Rostos.borrar(this, quadro), a.caixa), pos))
+            vistos[a.tipo] = Visto(agora, gravar(a.tipo, a.conf, "ia", Rostos.borrar(this, quadro), pos, a.caixa))
         }
     }
 
@@ -392,16 +396,23 @@ class MapeamentoService : LifecycleService(), LocationListener {
         return metros(lat, lon, pos.latitude, pos.longitude) < raio
     }
 
-    private fun gravar(tipo: String, conf: Float, origem: String, quadro: Bitmap, pos: Location?): Registro {
+    private fun lados(c: RectF) = listOf(c.left, c.top, c.width(), c.height())
+
+    private fun gravar(tipo: String, conf: Float, origem: String, quadro: Bitmap, pos: Location?, caixa: RectF? = null): Registro {
         val endereco = pos?.let { enderecos?.buscar(it.latitude, it.longitude) }
         val r = Registro(
             UUID.randomUUID().toString(), tipo, conf, System.currentTimeMillis(),
             pos?.latitude, pos?.longitude, endereco, origem,
+            tipoIA = tipo.takeIf { origem == "ia" }, caixa = caixa?.let(::lados),
         )
-        Registros.salvar(this, r, quadro)
+        Registros.salvar(this, r, marcado(quadro, caixa), quadro.takeIf { caixa != null })
         Estado.encontradas = hoje().size
         vibrar()
-        principal.post { flutuante?.avisar("${TIPOS[tipo]} registrado", endereco?.bairro) }
+        val antigo = pos != null && Registros.todos(this).any {
+            it.tipo == tipo && it.incluir && diaDe(it.t) < diaDe(r.t) && perto(it, pos, RAIO_REPETIDO)
+        }
+        val aviso = if (antigo) "já mapeado antes" else "registrado"
+        principal.post { flutuante?.avisar("${TIPOS[tipo]} $aviso", endereco?.bairro) }
         return r
     }
 

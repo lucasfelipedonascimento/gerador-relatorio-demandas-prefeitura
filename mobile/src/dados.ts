@@ -31,7 +31,7 @@ export const diaDe = (t: number) => {
   return `${d.getFullYear()}-${dois(d.getMonth() + 1)}-${dois(d.getDate())}`;
 };
 export const textoDia = (dia: string) => dia.split('-').reverse().join('/');
-const data = (t: number) => textoDia(diaDe(t));
+export const data = (t: number) => textoDia(diaDe(t));
 export const dataCurta = (t: number) => {
   const d = new Date(t);
   return `${dois(d.getDate())}/${dois(d.getMonth() + 1)} ${dois(d.getHours())}:${dois(d.getMinutes())}`;
@@ -55,6 +55,36 @@ export function agrupar(registros: Registro[]): Grupo[] {
   return [...grupos.values()].sort((a, b) => b.dia.localeCompare(a.dia) || a.bairro.localeCompare(b.bairro));
 }
 
+const RAIO_MESMO_LOCAL = 20; // m: o mesmo tipo de problema nesse raio é o mesmo problema
+
+/**
+ * Preenche `antes` com a data do primeiro registro do mesmo problema em um dia anterior.
+ * Registro desmarcado não conta: foi alarme falso.
+ */
+export function marcarAnteriores(todos: Registro[]): Registro[] {
+  const vistos: Registro[] = [];
+  const datas = new Map<string, number>();
+  for (const r of [...todos].sort((a, b) => a.quando - b.quando)) {
+    if (r.lat === null || r.lon === null) continue;
+    const primeiro = vistos.find((v) => v.tipo === r.tipo && diaDe(v.quando) < diaDe(r.quando)
+      && metros(v.lat!, v.lon!, r.lat!, r.lon!) < RAIO_MESMO_LOCAL);
+    if (primeiro) datas.set(r.id, primeiro.quando);
+    if (r.incluir) vistos.push(r);
+  }
+  return todos.map((r) => ({ ...r, antes: datas.get(r.id) }));
+}
+
+export const jaMapeados = (itens: Registro[]) => {
+  const n = itens.filter((r) => r.antes).length;
+  return n ? ` · ${plural(n, 'já mapeado antes', 'já mapeados antes')}` : '';
+};
+
+/** Distância em metros (aproximação plana, exata o bastante dentro da cidade). */
+function metros(aLat: number, aLon: number, bLat: number, bLon: number) {
+  const x = (aLon - bLon) * Math.cos((aLat * Math.PI) / 180);
+  return Math.hypot(aLat - bLat, x) * 111195;
+}
+
 /** Junta os registros da mesma rua, na ordem em que cada rua aparece. */
 export function porRua(itens: Registro[]) {
   const ruas = new Map<string, Registro[]>();
@@ -71,8 +101,7 @@ function distancia(a: Registro[], b: Registro[]) {
   for (const p of a) {
     for (const q of b) {
       if (p.lat === null || p.lon === null || q.lat === null || q.lon === null) continue;
-      const x = (p.lon - q.lon) * Math.cos((p.lat * Math.PI) / 180);
-      menor = Math.min(menor, Math.hypot(p.lat - q.lat, x) * 111195);
+      menor = Math.min(menor, metros(p.lat, p.lon, q.lat, q.lon));
     }
   }
   return menor;
@@ -113,7 +142,7 @@ export function textoDemanda(abertura: string, itens: Registro[]) {
     const topicos = grupo.map((r) => {
       const coordenadas = r.lat !== null && r.lon !== null ? `coordenadas ${r.lat.toFixed(5)}, ${r.lon.toFixed(5)}` : 'local não informado';
       const onde = !r.rua ? `, ${coordenadas}` : r.numero ? `, próximo ao nº ${r.numero}` : '';
-      return `- ${TIPOS[r.tipo].nome}${onde} (${data(r.quando)}, foto ${++foto}).${r.obs ? ` Obs.: ${r.obs}` : ''}`;
+      return `- ${TIPOS[r.tipo].nome}${onde} (${data(r.quando)}, foto ${++foto}).${r.antes ? ` Já registrado em ${data(r.antes)}.` : ''}${r.obs ? ` Obs.: ${r.obs}` : ''}`;
     });
     return [titulo, ...topicos].join('\n');
   });
