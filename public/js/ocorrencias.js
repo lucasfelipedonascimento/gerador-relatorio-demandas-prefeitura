@@ -20,6 +20,25 @@ export function agrupar(lista, chave) {
   return grupos;
 }
 
+export const RAIO_MESMO_LOCAL = 20; // m: o mesmo tipo de problema nesse raio é o mesmo problema
+
+/**
+ * Preenche `antes` com a data do primeiro registro do mesmo problema em um dia anterior.
+ * Registro desmarcado não conta: foi alarme falso.
+ */
+export function marcarAnteriores(todas) {
+  const vistos = [];
+  for (const o of [...todas].sort((a, b) => a.t - b.t)) {
+    o.antes = null;
+    if (o.lat === null) continue;
+    const primeiro = vistos.find((v) => v.tipo === o.tipo && diaDe(v.t) < diaDe(o.t)
+      && metros(v.lat, v.lon, o.lat, o.lon) < RAIO_MESMO_LOCAL);
+    if (primeiro) o.antes = primeiro.t;
+    if (o.incluir) vistos.push(o);
+  }
+  return todas;
+}
+
 /** Junta os registros da mesma rua, na ordem em que cada rua aparece. */
 export function porRua(itens) {
   const chave = (o) => `${o.endereco?.rua || ''}|${o.endereco?.bairro || ''}`.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();

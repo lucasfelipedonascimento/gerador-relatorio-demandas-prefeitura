@@ -1,6 +1,6 @@
 /** Dados de quem solicita, envio para o servidor e download do Word/PDF. */
 import { TIPOS, canvasParaBlob, comprimir, data, digitos, el, formatarCep, plural, emCanvas } from '/js/util.js';
-import { avisar, botao, ir, svg, topo, voltar } from '/js/ui.js';
+import { avisar, botao, folha, ir, svg, topo, voltar } from '/js/ui.js';
 import { consultarCep } from '/js/enderecos.js';
 import { duplasDeRuas, porRua } from '/js/ocorrencias.js';
 import { borrarRostos } from '/js/ia.js';
@@ -64,7 +64,7 @@ function textoDemanda(abertura, itens) {
     const topicos = grupo.map((o) => {
       const coordenadas = o.lat !== null ? `coordenadas ${o.lat.toFixed(5)}, ${o.lon.toFixed(5)}` : 'local não informado';
       const onde = !o.endereco?.rua ? `, ${coordenadas}` : o.endereco.numero ? `, próximo ao nº ${o.endereco.numero}` : '';
-      return `- ${TIPOS[o.tipo].nome}${onde} (${data(o.t)}, foto ${++foto}).${o.obs ? ` Obs.: ${o.obs}` : ''}`;
+      return `- ${TIPOS[o.tipo].nome}${onde} (${data(o.t)}, foto ${++foto}).${o.antes ? ` Já registrado em ${data(o.antes)}.` : ''}${o.obs ? ` Obs.: ${o.obs}` : ''}`;
     });
     return [titulo, ...topicos].join('\n');
   });
@@ -80,7 +80,7 @@ const legenda = (o, i) => {
 /** Os mesmos registros em campos separados, para o servidor montar o resumo e os cartões. */
 const ocorrencias = (itens) => JSON.stringify(itens.map((o) => ({
   tipo: TIPOS[o.tipo].nome, rua: o.endereco?.rua || '', numero: o.endereco?.numero || '', bairro: o.endereco?.bairro || '',
-  cep: o.endereco?.cep || '', quando: data(o.t), lat: o.lat, lon: o.lon, obs: o.obs || '',
+  cep: o.endereco?.cep || '', quando: data(o.t), anterior: o.antes ? data(o.antes) : '', lat: o.lat, lon: o.lon, obs: o.obs || '',
 })));
 
 const b64Blob = (b64, tipo) => new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], { type: tipo });
@@ -305,6 +305,19 @@ export function dados(raiz, manual) {
     return { pdf: arquivo(json.pdf, 'application/pdf'), docx: arquivo(json.docx, DOCX) };
   }
 
+  /** Antes de gerar, a pessoa declara que conferiu tudo. */
+  const confirmar = (quantos) => new Promise((ok) => {
+    let sim = false;
+    const d = folha(
+      el('h2', {}, 'Confirme antes de gerar'),
+      el('p', {}, quantos === 1
+        ? 'Declaro que verifiquei e analisei a solicitação e que ela realmente procede.'
+        : `Declaro que verifiquei e analisei todas as ${quantos} solicitações e que todas realmente procedem.`),
+      botao('Confirmo e quero gerar', { onclick: () => { sim = true; d.close(); } }),
+      botao('Voltar e revisar', { onclick: () => d.close() }, 'texto'));
+    d.addEventListener('close', () => ok(sim));
+  });
+
   const form = el('form', { class: 'corpo moldura', noValidate: true },
     el('h1', { class: 'titulo' }, 'Quem está solicitando?'),
     el('div', { class: 'abas' }, abas.cidadao, abas.conselheiro),
@@ -323,6 +336,8 @@ export function dados(raiz, manual) {
     const erros = validar(documentos);
     mostrarErros(erros);
     if (Object.keys(erros).length) return;
+    // cada foto de um preenchimento sem mapear vai no mesmo pedido
+    if (!await confirmar(manual ? 1 : documentos.reduce((s, d) => s + d.itens.length, 0))) return;
 
     if (lembrar.checked) {
       localStorage.setItem(GUARDADOS, JSON.stringify({ solicitante: quem, ...Object.fromEntries(['regiao', 'nome', 'cpf', 'telefone', 'cep', 'endereco', 'bairro'].map((id) => [id, valor(id)])) }));

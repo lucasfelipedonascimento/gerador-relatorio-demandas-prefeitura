@@ -48,6 +48,7 @@ def ler_ocorrencias(bruto: str, total: int) -> list[dict]:
             "bairro": texto("bairro", 100),
             "cep": texto("cep", 9).replace("-", ""),
             "quando": texto("quando", 10),
+            "anterior": texto("anterior", 10),
             "lat": _numero(i.get("lat"), 90),
             "lon": _numero(i.get("lon"), 180),
             "obs": texto("obs", 300),

@@ -111,7 +111,7 @@ export async function gerarDocumento(
       fd.append('abertura', extras.abertura.trim());
       fd.append('ocorrencias', JSON.stringify(itens.map((r) => ({
         tipo: TIPOS[r.tipo].nome, rua: r.rua, numero: r.numero || '', bairro: r.bairro, cep: r.cep,
-        quando: data(r.quando), lat: r.lat, lon: r.lon, obs: r.obs,
+        quando: data(r.quando), anterior: r.antes ? data(r.antes) : '', lat: r.lat, lon: r.lon, obs: r.obs,
       }))));
     }
     fd.append('formato', formato);

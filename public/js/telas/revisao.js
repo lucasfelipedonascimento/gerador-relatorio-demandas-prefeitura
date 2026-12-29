@@ -1,14 +1,19 @@
 /** Resumo do dia (por bairro) e revisão das fotos, com correção no mapa. */
-import { TIPOS, digitos, el, formatarCep, plural } from '/js/util.js';
+import { TIPOS, data, digitos, el, formatarCep, plural } from '/js/util.js';
 import { avisar, botao, folha, icone, ir, voltar } from '/js/ui.js';
 import { apagarOcorrencia, apagarSessao, listarSessoes, listarTodasOcorrencias, salvarOcorrencia } from '/js/banco.js';
 import { acentuar, buscarEndereco } from '/js/enderecos.js';
-import { SEM_BAIRRO, agrupar, bairroDe, diaDe, textoDia } from '/js/ocorrencias.js';
+import { SEM_BAIRRO, agrupar, bairroDe, diaDe, marcarAnteriores, textoDia } from '/js/ocorrencias.js';
 import { criarMapa } from '/js/mapa.js';
 import { borrarArea } from '/js/borrar.js';
+import { exportarZip } from '/js/exportar.js';
 import { pedido } from '/js/telas/documento.js';
 
-const doDia = async (dia) => (await listarTodasOcorrencias()).filter((o) => diaDe(o.t) === dia);
+const doDia = async (dia) => marcarAnteriores(await listarTodasOcorrencias()).filter((o) => diaDe(o.t) === dia);
+const jaMapeados = (itens) => {
+  const n = itens.filter((o) => o.antes).length;
+  return n ? ` · ${plural(n, 'já mapeado antes', 'já mapeados antes')}` : '';
+};
 const comLocal = (o) => o.lat !== null;
 
 export async function resumo(raiz, dia) {
@@ -44,7 +49,7 @@ export async function resumo(raiz, dia) {
       })),
       el('a', { href: `#/revisao/${dia}/${encodeURIComponent(bairro)}` },
         el('span', { class: 'duas' }, el('b', {}, bairro),
-          el('span', {}, `${plural(itens.length, 'problema', 'problemas')} em ${plural(ruas, 'rua', 'ruas')}`)),
+          el('span', {}, `${plural(itens.length, 'problema', 'problemas')} em ${plural(ruas, 'rua', 'ruas')}${jaMapeados(itens)}`)),
         icone('seguir', 20)));
   });
 
@@ -52,9 +57,22 @@ export async function resumo(raiz, dia) {
   raiz.append(voltar('#/', 'flutua'), mapa,
     el('div', { class: 'corpo folha-conteudo' },
       el('h1', { class: 'titulo' }, `${plural(lista.length, 'problema', 'problemas')} em ${plural(grupos.size, 'bairro', 'bairros')}`),
-      el('p', { class: 'suave' }, `${textoDia(dia)}. Toque para conferir as fotos.`),
+      el('p', { class: 'suave' }, `${textoDia(dia)}${jaMapeados(lista)}. Toque para conferir as fotos.`),
       cartoes,
       el('div', { class: 'fim' }, gerar,
+        botao('Exportar fotos e correções', {
+          onclick: async () => {
+            try {
+              // relê: a lista desta tela pode estar atrás das correções
+              const url = URL.createObjectURL(await exportarZip(await doDia(dia)));
+              el('a', { href: url, download: `rua-em-dia-fotos-${dia}.zip` }).click();
+              setTimeout(() => URL.revokeObjectURL(url), 60000);
+            } catch (e) {
+              console.warn(e);
+              avisar('Não foi possível exportar.');
+            }
+          },
+        }, 'claro'),
         botao('Apagar os registros deste dia', {
           onclick: async () => {
             if (!confirm(`Apagar as ${plural(lista.length, 'foto', 'fotos')} de ${textoDia(dia)}? Não dá para desfazer.`)) return;
@@ -72,7 +90,8 @@ export async function resumo(raiz, dia) {
 
 export async function revisao(raiz, dia, bairro) {
   // a lista desta tela fica fixa, mesmo que um arraste leve o ponto para outro bairro
-  let lista = (await doDia(dia)).filter((o) => bairroDe(o) === bairro);
+  const todas = await listarTodasOcorrencias();
+  let lista = todas.filter((o) => diaDe(o.t) === dia && bairroDe(o) === bairro);
   if (!lista.length) { ir(`#/resumo/${dia}`); return undefined; }
   const ids = new Set(lista.map((o) => o.sessao));
   const percursos = (await listarSessoes()).filter((s) => ids.has(s.id)).map((s) => s.percurso);
@@ -97,6 +116,11 @@ export async function revisao(raiz, dia, bairro) {
   const numeroRua = (o) => o.endereco?.numero ? `Próximo ao nº ${o.endereco.numero}` : 'Sem número';
 
   function desenhar() {
+    // os novos primeiro; os já mapeados em outro dia vão para o fim
+    marcarAnteriores(todas);
+    lista.sort((a, b) => !!a.antes - !!b.antes || a.t - b.t);
+    const antigos = lista.filter((o) => o.antes).length;
+    const secao = (texto) => el('h2', { class: 'subtitulo' }, texto);
     miniaturas.forEach(URL.revokeObjectURL);
     miniaturas = lista.map((o) => URL.createObjectURL(o.foto));
     const ruas = new Set(lista.map((o) => o.endereco?.rua || ''));
@@ -105,13 +129,17 @@ export async function revisao(raiz, dia, bairro) {
     subtitulo.textContent = ruas.size === 1 && primeiro?.rua
       ? `${primeiro.bairro || SEM_BAIRRO}, CEP ${formatarCep(primeiro.cep)}. Desmarque o que não for problema.`
       : 'Desmarque o que não for problema.';
-    cartoes.replaceChildren(...lista.map((o, i) => el('div', { class: 'cartao ocorrencia' },
+    cartoes.replaceChildren(...lista.flatMap((o, i) => [
+      antigos && i === 0 && antigos < lista.length ? secao(`Novos (${lista.length - antigos})`) : null,
+      antigos && i === lista.length - antigos ? secao(`Já mapeados antes (${antigos})`) : null,
+      el('div', { class: 'cartao ocorrencia' },
       el('img', { src: miniaturas[i], alt: `Foto de ${TIPOS[o.tipo].nome}` }),
       el('div', { class: 'meio' },
         el('h2', {}, `${i + 1}. ${TIPOS[o.tipo].nome}`),
         el('p', {}, ruas.size > 1 && o.endereco ? `${o.endereco.rua}, ${numeroRua(o).toLowerCase()}` : o.endereco ? numeroRua(o) : 'Sem endereço: toque em Corrigir'),
         TIPOS[o.tipo].experimental && o.origem === 'ia'
           ? el('p', { class: 'pequeno suave' }, 'Detecção experimental. Se não for problema, desmarque.') : null,
+        o.antes ? el('p', { class: 'pequeno suave' }, `Já mapeado em ${data(o.antes)}.`) : null,
         el('button', { type: 'button', class: 'ligacao', 'aria-label': `Corrigir ${TIPOS[o.tipo].nome}`, onclick: () => corrigir(o) }, 'Corrigir'),
         el('button', {
           type: 'button', class: 'ligacao', style: 'margin-left:8px', 'aria-label': `Borrar área da foto de ${TIPOS[o.tipo].nome}`,
@@ -126,7 +154,7 @@ export async function revisao(raiz, dia, bairro) {
       el('label', { class: 'caixa' }, el('input', {
         type: 'checkbox', checked: o.incluir, 'aria-label': `Incluir ${TIPOS[o.tipo].nome} no documento`,
         onchange: async (e) => { o.incluir = e.target.checked; atualizarBotao(); await salvarOcorrencia(o); },
-      })))));
+      })))]).filter(Boolean));
     atualizarBotao();
   }
 
@@ -147,7 +175,9 @@ export async function revisao(raiz, dia, bairro) {
     if (e) e = await acentuar(e);
     Object.assign(o, { lat, lon, endereco: e || o.endereco });
     await salvarOcorrencia(o);
+    const ordem = lista.map((x) => x.id).join();
     desenhar();
+    if (lista.map((x) => x.id).join() !== ordem) desenharMapa(); // os números mudaram
     avisar(e ? `Agora em ${e.rua}` : 'Sem endereço nesse ponto. Use Corrigir.');
   }
 
@@ -184,6 +214,8 @@ export async function revisao(raiz, dia, bairro) {
     form.addEventListener('submit', async (ev) => {
       ev.preventDefault();
       const v = Object.fromEntries(new FormData(form));
+      // registro antigo: guarda o que a IA tinha dito antes de trocar
+      if (v.tipo !== o.tipo && o.origem === 'ia' && !o.tipoIA) o.tipoIA = o.tipo;
       o.tipo = v.tipo;
       o.obs = v.obs.trim();
       const endereco = { rua: v.rua.trim(), numero: digitos(v.numero), bairro: v.bairro.trim(), cep: digitos(v.cep), cidade: e.cidade || 'João Pessoa', uf: e.uf || 'PB' };

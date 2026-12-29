@@ -1,11 +1,11 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { Alert, Image, Linking, Pressable, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import Mapeamento, { type Registro } from '../../modules/mapeamento';
 import { BorrarArea } from '../BorrarArea';
 import { Mapa } from '../Mapa';
-import { TIPOS, plural, acentuar, digitos, formatarCep, type Grupo } from '../dados';
+import { TIPOS, data, plural, acentuar, digitos, formatarCep, type Grupo } from '../dados';
 import { Botao, Caixa, Campo, Cor, Folha, Opcoes, Voltar, avisar, estilos } from '../ui';
 
 /** Confere as fotos de um dia em um bairro antes de gerar o documento. */
@@ -22,6 +22,9 @@ export function Revisao({ grupo, rodando, mudou, voltar, gerar }: {
   const [borrando, setBorrando] = useState<Registro | null>(null);
   const [percursos, setPercursos] = useState<[number, number][][]>([]);
   const marcados = grupo.itens.filter((r) => r.incluir).length;
+  // os novos primeiro; os já mapeados em outro dia vão para o fim
+  const itens = [...grupo.itens].sort((a, b) => Number(!!a.antes) - Number(!!b.antes));
+  const antigos = itens.filter((r) => r.antes).length;
 
   // o serviço ainda usa os registros enquanto mapeia
   const livre = () => {
@@ -69,15 +72,18 @@ export function Revisao({ grupo, rodando, mudou, voltar, gerar }: {
         <Mapa
           percursos={percursos}
           mover={mover}
-          pontos={grupo.itens.map((r, i) => ({ r, i })).filter(({ r }) => r.lat !== null && r.lon !== null)
+          pontos={itens.map((r, i) => ({ r, i })).filter(({ r }) => r.lat !== null && r.lon !== null)
             .map(({ r, i }) => ({ id: r.id, lat: r.lat!, lon: r.lon!, rotulo: String(i + 1), arrastavel: true }))}
         />
         <View style={estilos.corpo}>
           <Text style={estilos.titulo}>{grupo.bairro}</Text>
           <Text style={estilos.suave}>Desmarque o que não for problema. Toque na foto para ampliar.</Text>
 
-          {grupo.itens.map((r, i) => (
-            <View key={r.id} style={[estilos.cartao, estilos.linha, { padding: 10 }]}>
+          {itens.map((r, i) => (
+            <Fragment key={r.id}>
+            {!!antigos && i === 0 && antigos < itens.length && <Text style={estilos.subtitulo}>Novos ({itens.length - antigos})</Text>}
+            {!!antigos && i === itens.length - antigos && <Text style={estilos.subtitulo}>Já mapeados antes ({antigos})</Text>}
+            <View style={[estilos.cartao, estilos.linha, { padding: 10 }]}>
               <Pressable accessibilityLabel="Ampliar foto" onPress={() => setAmpliada(r.foto)}>
                 <Image source={{ uri: r.foto }} style={{ width: 84, height: 84, borderRadius: 12, backgroundColor: Cor.ceu }} />
               </Pressable>
@@ -86,6 +92,7 @@ export function Revisao({ grupo, rodando, mudou, voltar, gerar }: {
                 <Text style={estilos.suave}>
                   {r.rua ? `${r.rua}${r.numero ? `, próximo ao nº ${r.numero}` : ''}` : 'Sem endereço: toque em Corrigir'}
                 </Text>
+                {!!r.antes && <Text style={estilos.hora}>Já mapeado em {data(r.antes)}.</Text>}
                 {!!r.obs && <Text style={estilos.hora}>Obs.: {r.obs}</Text>}
                 {TIPOS[r.tipo].experimental && !r.manual && (
                   <Text style={estilos.hora}>Detecção experimental. Se não for problema, desmarque.</Text>
@@ -109,6 +116,7 @@ export function Revisao({ grupo, rodando, mudou, voltar, gerar }: {
                 }}
               />
             </View>
+            </Fragment>
           ))}
 
           <Botao

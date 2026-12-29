@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { MAX_FOTOS, consultarCep, digitos, duplasDeRuas, formatarCep, porRua, textoDemanda, type Grupo } from '../dados';
 import { gerarDocumento, lembrados, lembrar, semRostos, type Conteudo, type Documento, type Solicitante } from '../documento';
-import { Botao, Caixa, Campo, Cor, Opcoes, Topo, estilos } from '../ui';
+import { Botao, Caixa, Campo, Cor, Folha, Opcoes, Topo, estilos } from '../ui';
 
 const ABERTURA = 'Solicito providências para os problemas abaixo, registrados por fotografia.';
 const REGIOES: [string, string][] = Array.from({ length: 14 }, (_, i) => [`${i + 1}ª Região`, `${i + 1}ª`]);
@@ -67,6 +67,7 @@ export function Formulario({ grupos, voltar, pronto }: {
   const [erros, setErros] = useState<Record<string, string>>({});
   const [falha, setFalha] = useState('');
   const [situacao, setSituacao] = useState('');
+  const [confirmando, setConfirmando] = useState(false);
   const cepAtual = useRef('');
   const manual = !grupos;
   rascunho = quem;
@@ -115,7 +116,7 @@ export function Formulario({ grupos, voltar, pronto }: {
     return r.canceled ? [] : r.assets.map((a) => a.uri);
   }
 
-  async function enviar() {
+  function enviar() {
     if (situacao) return;
     setFalha('');
     const e = validar();
@@ -124,6 +125,11 @@ export function Formulario({ grupos, voltar, pronto }: {
       setFalha(Object.values(e).join(' '));
       return;
     }
+    setConfirmando(true); // só gera depois de a pessoa declarar que conferiu
+  }
+
+  async function gerar() {
+    setConfirmando(false);
     try {
       lembrar(lembrarDados ? quem : null);
       const dados = { ...quem, regiao: quem.solicitante === 'conselheiro' ? quem.regiao : '' };
@@ -143,6 +149,9 @@ export function Formulario({ grupos, voltar, pronto }: {
       setSituacao('');
     }
   }
+
+  // o preenchimento sem mapear é um pedido só
+  const quantos = manual ? 1 : marcados(grupos).length;
 
   return (
     <View style={{ flex: 1 }}>
@@ -232,6 +241,16 @@ export function Formulario({ grupos, voltar, pronto }: {
           <Text style={[estilos.hora, { textAlign: 'center' }]}>Seus dados servem só para montar o documento. O servidor não guarda nada.</Text>
         </View>
       </ScrollView>
+      <Folha aberta={confirmando} fechar={() => setConfirmando(false)}>
+        <Text style={estilos.subtitulo}>Confirme antes de gerar</Text>
+        <Text style={estilos.normal}>
+          {quantos === 1
+            ? 'Declaro que verifiquei e analisei a solicitação e que ela realmente procede.'
+            : `Declaro que verifiquei e analisei todas as ${quantos} solicitações e que todas realmente procedem.`}
+        </Text>
+        <Botao rotulo="Confirmo e quero gerar" aoTocar={gerar} />
+        <Botao rotulo="Voltar e revisar" variante="texto" aoTocar={() => setConfirmando(false)} />
+      </Folha>
     </View>
   );
 }

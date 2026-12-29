@@ -32,6 +32,8 @@ export type Registro = {
   obs: string;
   incluir: boolean;
   foto: string;
+  /** Data do primeiro registro do mesmo problema em um dia anterior; calculada na tela. */
+  antes?: number;
 };
 
 export type Correcao = Partial<Pick<Registro, 'tipo' | 'obs' | 'incluir' | 'lat' | 'lon' | 'rua' | 'numero' | 'bairro' | 'cep'>>;
@@ -51,6 +53,8 @@ declare class MapeamentoModule extends NativeModule {
   pausar(valor: boolean): void;
   marcar(tipo: string): void;
   percurso(dia: string): Promise<[number, number][][]>;
+  /** Zip com as fotos do dia e as correções; devolve o endereço do arquivo. */
+  exportar(dia: string): Promise<string>;
   enderecoEm(lat: number, lon: number): Promise<{ rua: string; numero: number; bairro: string; cep: string } | null>;
 }
 

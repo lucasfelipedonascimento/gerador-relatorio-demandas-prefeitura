@@ -12,6 +12,8 @@ import java.nio.ByteOrder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sqrt
@@ -106,8 +108,14 @@ data class Registro(
     var obs: String = "",
     var incluir: Boolean = true,
     var versao: Int = 0, // muda quando a foto é borrada: a tela não mostra a antiga guardada na memória
+    var tipoIA: String? = null, // o que a IA disse, antes de qualquer correção
+    var caixa: List<Float>? = null, // x, y, largura e altura (0 a 1) do que a IA marcou
+    var antigo: Boolean = false, // gravado antes da cópia limpa: a foto da IA pode ter o contorno
 ) {
     fun foto(context: Context) = File(context.filesDir, if (versao == 0) "fotos/$id.jpg" else "fotos/$id-$versao.jpg")
+
+    /** Cópia sem o contorno desenhado, para treinar a IA; só existe quando há caixa. */
+    fun limpa(context: Context) = File(context.filesDir, "fotos/$id-limpa.jpg")
 }
 
 fun diaDe(t: Long): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(t))
@@ -133,10 +141,11 @@ object Registros {
 
     /** Grava um registro novo ou atualiza o que já existe; a foto é opcional na atualização. */
     @Synchronized
-    fun salvar(context: Context, registro: Registro, foto: Bitmap) {
+    fun salvar(context: Context, registro: Registro, foto: Bitmap, limpa: Bitmap? = null) {
         val destino = registro.foto(context)
         destino.parentFile?.mkdirs()
         destino.outputStream().use { foto.compress(Bitmap.CompressFormat.JPEG, 75, it) }
+        if (limpa != null) registro.limpa(context).outputStream().use { limpa.compress(Bitmap.CompressFormat.JPEG, 85, it) }
         val l = carregar(context)
         if (l.none { it.id == registro.id }) l.add(registro)
         gravar(context, l)
@@ -153,6 +162,12 @@ object Registros {
         registro.foto(context).outputStream().use { nova.compress(Bitmap.CompressFormat.JPEG, 85, it) }
         gravar(context, l)
         antiga.delete()
+        // o que foi borrado também precisa sumir da cópia limpa
+        val limpa = registro.limpa(context)
+        if (limpa.exists()) {
+            val borrada = mudar(BitmapFactory.decodeFile(limpa.path) ?: return)
+            limpa.outputStream().use { borrada.compress(Bitmap.CompressFormat.JPEG, 85, it) }
+        }
     }
 
     /** Correções feitas na revisão. */
@@ -170,6 +185,7 @@ object Registros {
         l.remove(registro)
         gravar(context, l)
         registro.foto(context).delete()
+        registro.limpa(context).delete()
     }
 
     @Synchronized
@@ -197,6 +213,8 @@ object Registros {
         .put("id", r.id).put("tipo", r.tipo).put("conf", r.conf.toDouble()).put("t", r.t)
         .put("lat", r.lat).put("lon", r.lon).put("origem", r.origem)
         .put("obs", r.obs).put("incluir", r.incluir).put("versao", r.versao)
+        .put("tipoIA", r.tipoIA).put("caixa", r.caixa?.let { c -> JSONArray(c.map { it.toDouble() }) })
+        .put("antigo", r.antigo)
         .put("endereco", r.endereco?.let {
             JSONObject().put("rua", it.rua).put("numero", it.numero).put("bairro", it.bairro).put("cep", it.cep)
         })
@@ -212,7 +230,41 @@ object Registros {
         o.optString("obs"),
         o.optBoolean("incluir", true),
         o.optInt("versao"),
+        if (o.has("tipoIA")) o.getString("tipoIA") else null,
+        o.optJSONArray("caixa")?.let { c -> List(c.length()) { c.getDouble(it).toFloat() } },
+        o.optBoolean("antigo", !o.has("antigo")),
     )
+}
+
+/** Zip com as fotos de um dia e o que foi corrigido, para treinar a IA. Não leva endereço nem coordenadas. */
+fun exportarDia(context: Context, dia: String): File {
+    val registros = Registros.todos(context).filter { diaDe(it.t) == dia }
+    check(registros.isNotEmpty()) { "Nada para exportar." }
+    val destino = File(context.cacheDir, "rua-em-dia-fotos-$dia.zip")
+    val dados = JSONArray()
+    ZipOutputStream(destino.outputStream().buffered()).use { zip ->
+        for (r in registros) {
+            val foto = r.limpa(context).takeIf { it.exists() } ?: r.foto(context)
+            if (!foto.exists()) continue
+            val nome = "fotos/${r.id}.jpg"
+            zip.putNextEntry(ZipEntry(nome))
+            foto.inputStream().use { it.copyTo(zip) }
+            zip.closeEntry()
+            dados.put(
+                JSONObject().put("foto", nome).put("quando", r.t).put("origem", r.origem)
+                    .put("tipoIA", r.tipoIA ?: JSONObject.NULL).put("tipo", r.tipo)
+                    .put("confianca", r.conf.toDouble())
+                    .put("caixa", r.caixa?.let { c -> JSONArray(c.map { it.toDouble() }) } ?: JSONObject.NULL)
+                    .put("incluir", r.incluir).put("obs", r.obs)
+                    // registros antigos da IA só têm a foto com o contorno amarelo desenhado
+                    .put("contorno", r.antigo && r.origem == "ia"),
+            )
+        }
+        zip.putNextEntry(ZipEntry("dados.json"))
+        zip.write(dados.toString(1).toByteArray())
+        zip.closeEntry()
+    }
+    return destino
 }
 
 /** O caminho percorrido em cada mapeamento, para desenhar no mapa. */

@@ -297,7 +297,7 @@ def _cartao(cel, foto, item=None, legenda="", altura=200):
         _texto(p, f"  {item['tipo']}", 12, negrito=True)
         textos.append(p)
         textos.append(_par(cel, item["onde"], 10, negrito=True, antes=2))
-        detalhe = " · ".join(x for x in (item["quando"], item["coord"] if item["rua"] else "") if x)
+        detalhe = " · ".join(x for x in (item["quando"], f"já registrado em {item['anterior']}" if item["anterior"] else "", item["coord"] if item["rua"] else "") if x)
         if detalhe:
             textos.append(_par(cel, detalhe, 8.5, d.SUAVE, antes=1))
         if item["obs"]:

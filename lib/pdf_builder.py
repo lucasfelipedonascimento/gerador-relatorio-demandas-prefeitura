@@ -176,7 +176,7 @@ class Cartao(Flowable):
             self.titulo = _p(item["tipo"], SEMI, 12, entre=1.15)
             self.titulo.wrap(interna - 24, 999)
             self.partes.append(_p(item["onde"], FORTE, 10))
-            detalhe = " · ".join(x for x in (item["quando"], item["coord"] if item["rua"] else "") if x)
+            detalhe = " · ".join(x for x in (item["quando"], f"já registrado em {item['anterior']}" if item["anterior"] else "", item["coord"] if item["rua"] else "") if x)
             if detalhe:
                 self.partes.append(_p(detalhe, tam=8.5, cor=d.SUAVE))
             if item["obs"]:
