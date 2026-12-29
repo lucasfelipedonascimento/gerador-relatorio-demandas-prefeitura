@@ -27,6 +27,11 @@ export const TIPOS = {
   sinalizacao: { nome: 'Pedido de sinalização (placa, faixa ou lombada)', curto: 'Nova sinalização', cor: '#3b4cc0' },
   pichacao: { nome: 'Pichação', curto: 'Pichação', cor: '#8b1f8f', experimental: true },
   placa: { nome: 'Placa de trânsito danificada', curto: 'Placa danificada', cor: '#0d5c86', experimental: true },
+  calcamento: { nome: 'Rua sem calçamento', curto: 'Sem calçamento', cor: '#9a6a2f', experimental: true },
+  calcada: { nome: 'Calçada quebrada ou inexistente', curto: 'Calçada', cor: '#5b5f97' },
+  poda: { nome: 'Árvore caída ou galhos para coleta', curto: 'Poda/galhos', cor: '#4d6b1f', experimental: true },
+  alagamento: { nome: 'Alagamento ou água acumulada', curto: 'Alagamento', cor: '#0b6e99', experimental: true },
+  esgoto: { nome: 'Vazamento de água ou esgoto', curto: 'Vazamento/esgoto', cor: '#5a4a3a' },
   outro: { nome: 'Outro problema', curto: 'Outro', cor: '#4a5560' },
 };
 

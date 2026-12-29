@@ -15,7 +15,7 @@ const RAIO_CONTINUO = 60; // m
 const PRECISAO_MAX = 60; // m: GPS pior que isso não registra sozinho
 const IDADE_MAX = 60000; // ms: posição velha demais não vale
 const PASSO_PERCURSO = 8; // m entre pontos do caminho
-const MARCAVEIS = ['buraco', 'rachadura', 'lixo', 'entulho', 'mato', 'bueiro', 'iluminacao', 'faixa', 'lombada', 'semaforo', 'sinalizacao', 'pichacao', 'placa'];
+const MARCAVEIS = ['buraco', 'rachadura', 'lixo', 'entulho', 'mato', 'bueiro', 'iluminacao', 'faixa', 'lombada', 'semaforo', 'sinalizacao', 'pichacao', 'placa', 'calcamento', 'calcada', 'poda', 'alagamento', 'esgoto'];
 
 const espera = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
