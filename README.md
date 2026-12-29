@@ -15,8 +15,8 @@ documento de solicitação à prefeitura de João Pessoa, em **Word + PDF**, com
 ## Estrutura
 ```
 api/gerar.py          função serverless (Flask): POST /api/gerar
-lib/                  validação, modelo .docx e PDF
-assets/               modelo .docx + fontes Carlito (equivalente ao Calibri)
+lib/                  validação e montagem do Word e do PDF
+assets/               logo e fontes Barlow do PDF
 public/index.html     entrada do app
 public/js/telas/      início/instalação, mapeamento, revisão e documento
 public/js/            IA (worker), endereços, banco local, mapa
@@ -53,9 +53,8 @@ A pasta `public/` é servida como arquivos estáticos (os modelos de IA passam d
 resposta da função). Os cabeçalhos COOP/COEP do `vercel.json` liberam a IA em várias threads.
 
 ## Ao alterar
-- **Modelo do documento:** edite `assets/Modelo-DOC-Solicitacao-Prefeitura.docx` mantendo os
-  marcadores `{{...}}` (mapeados em `CAMPOS`, em `lib/docx_builder.py`) e os dois marcadores de
-  imagem `{{#picture demandaImagens}}` / `{{#picture solicitacaoPrint}}`.
+- **Visual do documento:** textos e cores ficam em `lib/documento.py`; o desenho, em
+  `lib/pdf_builder.py` (PDF) e `lib/docx_builder.py` (Word). Mude os dois juntos.
 - **Regiões do Conselho Popular:** são 14. A lista fica em `REGIOES_PERMITIDAS`
   (`lib/validators.py`) e em `REGIOES` (`public/js/telas/documento.js`).
 - **Modelos, endereços, fontes ou bibliotecas:** aumente o número de `PESADOS` em `public/sw.js`,

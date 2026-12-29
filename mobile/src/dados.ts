@@ -31,7 +31,7 @@ export const diaDe = (t: number) => {
   return `${d.getFullYear()}-${dois(d.getMonth() + 1)}-${dois(d.getDate())}`;
 };
 export const textoDia = (dia: string) => dia.split('-').reverse().join('/');
-const data = (t: number) => textoDia(diaDe(t));
+export const data = (t: number) => textoDia(diaDe(t));
 export const dataCurta = (t: number) => {
   const d = new Date(t);
   return `${dois(d.getDate())}/${dois(d.getMonth() + 1)} ${dois(d.getHours())}:${dois(d.getMinutes())}`;

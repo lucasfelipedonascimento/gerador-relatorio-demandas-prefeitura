@@ -3,7 +3,7 @@ import { Directory, File, Paths } from 'expo-file-system';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 
 import Mapeamento, { type Registro } from '../modules/mapeamento';
-import { legenda, textoDemanda } from './dados';
+import { data, legenda, textoDemanda, TIPOS } from './dados';
 
 const LIMITE_ENVIO = 4_000_000; // a Vercel aceita cerca de 4,5 MB por requisição
 const PRESETS = [[1000, 0.6], [800, 0.5], [640, 0.42], [480, 0.42], [400, 0.38]];
@@ -105,7 +105,15 @@ export async function gerarDocumento(
       fd.append('legendas', itens ? legenda(itens[i], i) : '');
     });
     if (app) fd.append('print', app as unknown as Blob);
-    if (itens) fd.append('mapeado', '1');
+    if (itens) {
+      fd.append('mapeado', '1');
+      // os registros em campos separados, para o servidor montar o resumo e os cartões
+      fd.append('abertura', extras.abertura.trim());
+      fd.append('ocorrencias', JSON.stringify(itens.map((r) => ({
+        tipo: TIPOS[r.tipo].nome, rua: r.rua, numero: r.numero || '', bairro: r.bairro, cep: r.cep,
+        quando: data(r.quando), lat: r.lat, lon: r.lon, obs: r.obs,
+      }))));
+    }
     fd.append('formato', formato);
     return fd;
   };

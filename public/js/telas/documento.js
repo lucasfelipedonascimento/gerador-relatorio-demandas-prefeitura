@@ -77,6 +77,12 @@ const legenda = (o, i) => {
   return `Foto ${i + 1}: ${TIPOS[o.tipo].nome}${onde}`.slice(0, 160);
 };
 
+/** Os mesmos registros em campos separados, para o servidor montar o resumo e os cartões. */
+const ocorrencias = (itens) => JSON.stringify(itens.map((o) => ({
+  tipo: TIPOS[o.tipo].nome, rua: o.endereco?.rua || '', numero: o.endereco?.numero || '', bairro: o.endereco?.bairro || '',
+  cep: o.endereco?.cep || '', quando: data(o.t), lat: o.lat, lon: o.lon, obs: o.obs || '',
+})));
+
 const b64Blob = (b64, tipo) => new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], { type: tipo });
 const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
@@ -191,7 +197,7 @@ export function dados(raiz, manual) {
     campos.fotos = { erro, caixa, entrada: escolha };
     extras.push(campo('demanda', 'Descreva sua demanda', { maxLength: 5000 }, null, 'textarea'), caixa);
   } else {
-    const abertura = campo('abertura', 'Texto de abertura', { maxLength: 1000 }, el('p', { class: 'pequeno suave' }, 'A lista dos problemas, com os endereços, entra logo abaixo.'), 'textarea');
+    const abertura = campo('abertura', 'Texto de abertura', { maxLength: 1000 }, el('p', { class: 'pequeno suave' }, 'O resumo dos problemas, com os endereços, entra logo abaixo.'), 'textarea');
     campos.abertura.entrada.value = rascunho?.abertura || ABERTURA;
     extras.push(el('details', {}, el('summary', {}, 'Ver o texto do documento'), abertura));
   }
@@ -272,7 +278,11 @@ export function dados(raiz, manual) {
     });
     if (app) fd.append('print', app, 'print.jpg');
 
-    if (itens) fd.append('mapeado', '1');
+    if (itens) {
+      fd.append('mapeado', '1');
+      fd.append('abertura', valor('abertura').trim());
+      fd.append('ocorrencias', ocorrencias(itens));
+    }
 
     // com muitas fotos, Word e PDF vêm em pedidos separados para caberem no limite do servidor
     const json = {};
