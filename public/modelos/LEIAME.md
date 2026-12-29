@@ -11,6 +11,7 @@
 | `cena-novos.json` | **experimental**: frases de rua sem calçamento, árvore caída/galhos e alagamento, e de piso de paralelepípedo (onde a rachadura é ignorada), comparadas pelo `cena.onnx` | gerado neste projeto | – |
 | `faixa.onnx` | **experimental**: localiza faixa de pedestre apagada | D-FINE nano treinado neste projeto (pasta `treino-rua-em-dia`, fora do repositório) com a classe D43 do [RDD2022 Japão](https://figshare.com/articles/dataset/RDD2022_-_The_multi-national_Road_Damage_Dataset_released_through_CRDDC_2022/21431547) | modelo base Apache 2.0; fotos: os autores informam CC BY-SA 4.0 para a versão de 2018, o FigShare não informa a de 2022 (confirmar antes de publicar) |
 | `rosto.onnx` | YuNet: acha rostos para borrar antes de a foto ser salva | [OpenCV Zoo](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) (`face_detection_yunet_2023mar.onnx`) | MIT |
+| `placa-carro.onnx` | acha placas de veículos para borrar antes de a foto ser salva | YOLOv9-t 384 do [open-image-models](https://github.com/ankandrew/open-image-models) (`yolo-v9-t-384-license-plates-end2end.onnx`) | MIT no repositório; o YOLOv9 original é GPL-3.0, confirmar antes de publicar |
 | `cena.json` | frases que definem cada categoria, já convertidas em vetores | gerado neste projeto | – |
 
 **Antes de publicar**, confirme as licenças das fotos de treino:

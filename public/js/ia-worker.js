@@ -17,8 +17,9 @@ const ENTULHO = { tipos: ['lixo', 'entulho', 'poda'], cortes: [2, 0.8, 2], soRua
 const LIMIAR_PLACA = 0.5, LIMIAR_DANO = 0.8, LADO_RECORTE = 224, MARGEM_PLACA = 0.15;
 const LIMIAR_FAIXA = 0.8; // experimental: corte escolhido nas fotos de validação do treino
 
-let vias, cidade, cena, frases, novos, rosto, faixa, placa, estadoPlaca, entulho;
+let vias, cidade, cena, frases, novos, rosto, faixa, placa, estadoPlaca, entulho, placaCarro;
 const LIMIAR_ROSTO = 0.5; // baixo de propósito: borrar um pouco a mais custa menos que mostrar um rosto
+const LIMIAR_PLACA_CARRO = 0.3;
 const telaDet = new OffscreenCanvas(LADO, LADO).getContext('2d', { willReadFrequently: true });
 const telaCena = new OffscreenCanvas(LADO_CENA, LADO_CENA).getContext('2d', { willReadFrequently: true });
 const telaPlaca = new OffscreenCanvas(LADO_RECORTE, LADO_RECORTE).getContext('2d', { willReadFrequently: true });
@@ -193,6 +194,39 @@ async function acharRostos(img) {
   return caixas;
 }
 
+/**
+ * Placas de veículos, no mesmo formato de acharRostos. Olha a foto inteira e em nove pedaços.
+ * A moldura cinza em volta de cada pedaço parece uma placa para o modelo: daí o filtro de tamanho e formato.
+ */
+async function acharPlacasDeCarro(img) {
+  placaCarro ??= await ort.InferenceSession.create('/modelos/placa-carro.onnx', { executionProviders: ['wasm'] });
+  const L = 384, tela = new OffscreenCanvas(L, L).getContext('2d', { willReadFrequently: true });
+  const t = Math.floor(Math.max(img.width, img.height) * 0.55);
+  const inicios = (n) => [...new Set([0, Math.max(0, Math.floor((n - t) / 2)), Math.max(0, n - t)])];
+  const janelas = [[0, 0, img.width, img.height]];
+  for (const x of inicios(img.width)) for (const y of inicios(img.height)) {
+    janelas.push([x, y, Math.min(t, img.width - x), Math.min(t, img.height - y)]);
+  }
+  const caixas = [];
+  for (const [jx, jy, jw, jh] of janelas) {
+    const esc = L / Math.max(jw, jh), w = Math.round(jw * esc), h = Math.round(jh * esc);
+    const dx = Math.floor((L - w) / 2), dy = Math.floor((L - h) / 2);
+    tela.fillStyle = 'rgb(114, 114, 114)'; tela.fillRect(0, 0, L, L);
+    tela.drawImage(img, jx, jy, jw, jh, dx, dy, w, h);
+    const px = tela.getImageData(0, 0, L, L).data, n = L * L, v = new Float32Array(3 * n);
+    for (let i = 0; i < n; i++) for (let c = 0; c < 3; c++) v[c * n + i] = px[i * 4 + c] / 255;
+    const s = await placaCarro.run({ [placaCarro.inputNames[0]]: new ort.Tensor('float32', v, [1, 3, L, L]) });
+    const d = s[placaCarro.outputNames[0]].data; // linhas de [lote, x0, y0, x1, y1, classe, nota]
+    for (let i = 0; i < d.length; i += 7) {
+      const bw = d[i + 3] - d[i + 1], bh = d[i + 4] - d[i + 2], forma = bw / Math.max(bh, 1);
+      if (d[i + 6] < LIMIAR_PLACA_CARRO || bw >= 0.35 * w || bh >= 0.2 * h || forma <= 0.8 || forma >= 6) continue;
+      caixas.push([(jx + (d[i + 1] - dx) / esc) / img.width, (jy + (d[i + 2] - dy) / esc) / img.height,
+        bw / esc / img.width, bh / esc / img.height]);
+    }
+  }
+  return caixas;
+}
+
 async function baixar(url, aoAvancar) {
   const r = await fetch(url);
   if (!r.ok) throw new Error(`Falha ao baixar ${url}`);
@@ -232,9 +266,10 @@ async function atender({ id, acao, imagem }) {
       estadoPlaca = await ort.InferenceSession.create(h, { executionProviders: ['wasm'] });
       entulho = await ort.InferenceSession.create(i, { executionProviders: ['wasm'] });
       rosto ??= await ort.InferenceSession.create('/modelos/rosto.onnx', { executionProviders: ['wasm'] });
+      placaCarro ??= await ort.InferenceSession.create('/modelos/placa-carro.onnx', { executionProviders: ['wasm'] });
       self.postMessage({ id, ok: true });
-    } else if (acao === 'rostos') {
-      const caixas = await acharRostos(imagem);
+    } else if (acao === 'rostos') { // tudo o que se borra: rostos e placas de veículos
+      const caixas = [...await acharRostos(imagem), ...await acharPlacasDeCarro(imagem)];
       imagem.close();
       self.postMessage({ id, ok: caixas });
     } else {

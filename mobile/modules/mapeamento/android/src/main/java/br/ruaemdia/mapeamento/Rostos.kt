@@ -22,18 +22,21 @@ import kotlin.math.sqrt
 private const val LADO = 640
 private const val LIMIAR = 0.5f // baixo de propósito: borrar um pouco a mais custa menos que mostrar um rosto
 private const val FOLGA = 0.15f
+private const val LADO_PLACA = 384
+private const val LIMIAR_PLACA = 0.3f
 
 /**
- * Acha rostos (YuNet) e os transforma em mosaico antes de a foto ser gravada.
+ * Acha rostos (YuNet) e placas de veículos e os transforma em mosaico antes de a foto ser gravada.
  * Mesmas regras do PWA (public/js/ia-worker.js). Se falhar, lança: foto sem passar por aqui não é salva.
  */
 object Rostos {
     private var sessao: OrtSession? = null
+    private var sessaoPlaca: OrtSession? = null
 
-    /** Cópia da foto com os rostos borrados. */
+    /** Cópia da foto com os rostos e as placas de veículos borrados. */
     @Synchronized
     fun borrar(context: Context, foto: Bitmap): Bitmap {
-        val caixas = achar(context, foto)
+        val caixas = achar(context, foto) + acharPlacas(context, foto)
         return pixelar(foto, caixas, FOLGA)
     }
 
@@ -114,6 +117,65 @@ object Rostos {
                             val alto = (janela.top + y / esc) / img.height
                             caixas.add(RectF(esquerda, alto, esquerda + w / esc / img.width, alto + h / esc / img.height))
                         }
+                    }
+                }
+            }
+        }
+        return caixas
+    }
+
+    /**
+     * Placas de veículos, olhando a foto inteira e em nove pedaços.
+     * A moldura cinza em volta de cada pedaço parece uma placa para o modelo: daí o filtro de tamanho e formato.
+     */
+    private fun acharPlacas(context: Context, img: Bitmap): List<RectF> {
+        val ambiente = OrtEnvironment.getEnvironment()
+        val modelo = sessaoPlaca
+            ?: ambiente.createSession(context.assets.open("placa-carro.onnx").use { it.readBytes() })
+                .also { sessaoPlaca = it }
+        val t = (max(img.width, img.height) * 0.55).toInt()
+        fun inicios(n: Int) = listOf(0, max(0, (n - t) / 2), max(0, n - t)).distinct()
+        val janelas = mutableListOf(Rect(0, 0, img.width, img.height))
+        for (x in inicios(img.width)) for (y in inicios(img.height)) {
+            janelas.add(Rect(x, y, min(x + t, img.width), min(y + t, img.height)))
+        }
+
+        val caixas = mutableListOf<RectF>()
+        val quadrado = Bitmap.createBitmap(LADO_PLACA, LADO_PLACA, Bitmap.Config.ARGB_8888)
+        val tela = Canvas(quadrado)
+        val suave = Paint(Paint.FILTER_BITMAP_FLAG)
+        val px = IntArray(LADO_PLACA * LADO_PLACA)
+        val n = px.size
+        val v = FloatArray(3 * n)
+        val forma = longArrayOf(1, 3, LADO_PLACA.toLong(), LADO_PLACA.toLong())
+        for (janela in janelas) {
+            val esc = LADO_PLACA.toFloat() / max(janela.width(), janela.height())
+            val w = (janela.width() * esc).roundToInt()
+            val h = (janela.height() * esc).roundToInt()
+            val dx = (LADO_PLACA - w) / 2
+            val dy = (LADO_PLACA - h) / 2
+            tela.drawColor(Color.rgb(114, 114, 114))
+            tela.drawBitmap(img, janela, Rect(dx, dy, dx + w, dy + h), suave)
+            quadrado.getPixels(px, 0, LADO_PLACA, 0, 0, LADO_PLACA, LADO_PLACA)
+            for (i in 0 until n) {
+                val c = px[i]
+                v[i] = (c shr 16 and 255) / 255f
+                v[n + i] = (c shr 8 and 255) / 255f
+                v[2 * n + i] = (c and 255) / 255f
+            }
+            OnnxTensor.createTensor(ambiente, FloatBuffer.wrap(v), forma).use { entrada ->
+                modelo.run(mapOf(modelo.inputNames.first() to entrada)).use { r ->
+                    val d = (r.get(0) as OnnxTensor).floatBuffer // linhas de [lote, x0, y0, x1, y1, classe, nota]
+                    for (i in 0 until d.limit() step 7) {
+                        val largura = d.get(i + 3) - d.get(i + 1)
+                        val altura = d.get(i + 4) - d.get(i + 2)
+                        val proporcao = largura / max(altura, 1f)
+                        if (d.get(i + 6) < LIMIAR_PLACA || largura >= 0.35f * w || altura >= 0.2f * h ||
+                            proporcao <= 0.8f || proporcao >= 6f
+                        ) continue
+                        val esquerda = (janela.left + (d.get(i + 1) - dx) / esc) / img.width
+                        val alto = (janela.top + (d.get(i + 2) - dy) / esc) / img.height
+                        caixas.add(RectF(esquerda, alto, esquerda + largura / esc / img.width, alto + altura / esc / img.height))
                     }
                 }
             }
