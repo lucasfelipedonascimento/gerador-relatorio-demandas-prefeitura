@@ -6,33 +6,19 @@ import Mapeamento, { type Registro } from '../modules/mapeamento';
 import { legenda, textoDemanda } from './dados';
 
 const LIMITE_ENVIO = 4_000_000; // a Vercel aceita cerca de 4,5 MB por requisição
-const PRESETS = [[1000, 0.6], [800, 0.5], [640, 0.42]];
+const PRESETS = [[1000, 0.6], [800, 0.5], [640, 0.42], [480, 0.42], [400, 0.38]];
+const FOTOS_POR_PEDIDO = 10; // acima disso, Word e PDF vêm em pedidos separados
 
 const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
-const arquivoServidor = () => new File(Paths.document, 'servidor.txt');
+const PUBLICADO = 'https://gerador-relatorio-demandas-prefeitu-opal.vercel.app';
 
-/** App instalável gerado sem EXPO_PUBLIC_API_URL: a pessoa informa o endereço no formulário. */
-export const pedeServidor = !process.env.EXPO_PUBLIC_API_URL && !__DEV__;
-
-export function servidorSalvo() {
-  const f = arquivoServidor();
-  return f.exists ? f.textSync() : '';
-}
-
-export function salvarServidor(endereco: string) {
-  const f = arquivoServidor();
-  f.create({ overwrite: true });
-  f.write(endereco);
-}
-
-/** Publicado: EXPO_PUBLIC_API_URL. Em desenvolvimento: `python dev.py --app` no mesmo computador do Expo. */
+/** Sempre o publicado. Em desenvolvimento: `python dev.py --app` no mesmo computador do Expo. */
 function servidor() {
-  const definido = process.env.EXPO_PUBLIC_API_URL || (pedeServidor ? servidorSalvo() : undefined);
+  const definido = process.env.EXPO_PUBLIC_API_URL;
   if (definido) return definido.replace(/\/$/, '');
   const computador = __DEV__ ? Constants.expoConfig?.hostUri?.split(':')[0] : undefined;
-  if (computador) return `http://${computador}:5000`;
-  throw new Error('Informe o endereço do sistema.');
+  return computador ? `http://${computador}:5000` : PUBLICADO;
 }
 
 export type Solicitante = {
@@ -85,7 +71,7 @@ async function prepararImagens(fotos: string[], print: string | null) {
     app = print ? await reduzir(print, px, q) : null;
   }
   if (peso() <= LIMITE_ENVIO) return { prontas, app };
-  throw new Error('As fotos ficaram grandes demais. Desmarque algumas e tente novamente.');
+  throw new Error('As fotos ficaram grandes demais. Gere documentos separados ou desmarque algumas.');
 }
 
 function gravar(arquivo: { filename: string; base64: string }, sufixo: string) {
@@ -108,30 +94,41 @@ export async function gerarDocumento(
   const fotos = 'itens' in conteudo ? conteudo.itens.map((r) => r.foto) : conteudo.fotos;
   const demanda = 'itens' in conteudo ? textoDemanda(extras.abertura, conteudo.itens) : conteudo.demanda.trim();
   const { prontas, app } = await prepararImagens(fotos, extras.print);
-  const fd = new FormData();
-  for (const [campo, valor] of Object.entries(quem)) fd.append(campo, valor);
-  fd.append('protocolo', extras.protocolo);
-  fd.append('demanda', demanda);
-  prontas.forEach((f, i) => {
-    fd.append('fotos', f as unknown as Blob);
-    fd.append('legendas', itens ? legenda(itens[i], i) : '');
-  });
-  if (app) fd.append('print', app as unknown as Blob);
+  // um envio novo por pedido
+  const envio = (formato: string) => {
+    const fd = new FormData();
+    for (const [campo, valor] of Object.entries(quem)) fd.append(campo, valor);
+    fd.append('protocolo', extras.protocolo);
+    fd.append('demanda', demanda);
+    prontas.forEach((f, i) => {
+      fd.append('fotos', f as unknown as Blob);
+      fd.append('legendas', itens ? legenda(itens[i], i) : '');
+    });
+    if (app) fd.append('print', app as unknown as Blob);
+    if (itens) fd.append('mapeado', '1');
+    fd.append('formato', formato);
+    return fd;
+  };
 
-  let resposta: Response;
-  try {
-    resposta = await fetch(url, { method: 'POST', body: fd });
-  } catch (e) {
-    console.warn(e);
-    throw new Error(`Não foi possível falar com o servidor (${url}). Os registros continuam salvos.`);
+  // com muitas fotos, um pedido por formato para a resposta caber no limite do servidor
+  const json = {} as Record<'pdf' | 'docx', { filename: string; base64: string }>;
+  for (const formato of prontas.length > FOTOS_POR_PEDIDO ? ['docx', 'pdf'] : ['']) {
+    let resposta: Response;
+    try {
+      resposta = await fetch(url, { method: 'POST', body: envio(formato) });
+    } catch (e) {
+      console.warn(e);
+      throw new Error(`Não foi possível falar com o servidor (${url}). Os registros continuam salvos.`);
+    }
+    const parte = await resposta.json().catch(() => null);
+    if (!resposta.ok || !parte) {
+      throw new Error(
+        parte?.errors ? Object.values(parte.errors).join(' ') : parte?.error ?? `O servidor respondeu ${resposta.status}.`,
+      );
+    }
+    Object.assign(json, parte);
   }
-  const json = await resposta.json().catch(() => null);
-  if (!resposta.ok || !json) {
-    throw new Error(
-      json?.errors ? Object.values(json.errors).join(' ') : json?.error ?? `O servidor respondeu ${resposta.status}.`,
-    );
-  }
-  const sufixo = `_${titulo.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '_').replace(/_+$/, '')}`;
+  const sufixo = `_${titulo.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '_').slice(0, 64).replace(/_+$/, '')}`;
   return {
     titulo,
     pdf: gravar(json.pdf, sufixo),

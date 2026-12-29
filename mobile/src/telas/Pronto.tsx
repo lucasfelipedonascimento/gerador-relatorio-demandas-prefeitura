@@ -40,8 +40,8 @@ export function Pronto({ documentos, voltar }: { documentos: Documento[]; voltar
       </View>
       <View style={[estilos.corpo, { flexGrow: 1, backgroundColor: Cor.fundo, borderTopLeftRadius: 26, borderTopRightRadius: 26, marginTop: -26, paddingTop: 24, paddingBottom: bottom + 24 }]}>
         <Text style={[estilos.suave, { textAlign: 'center' }]}>Salve ou envie agora: o servidor não guarda cópia.</Text>
-        {documentos.map((d) => (
-          <View key={d.titulo} style={{ gap: 10 }}>
+        {documentos.map((d, i) => (
+          <View key={i} style={{ gap: 10 }}>
             {documentos.length > 1 && <Text style={estilos.subtitulo}>{d.titulo}</Text>}
             <Botao rotulo="Compartilhar PDF" aoTocar={() => compartilhar(d.pdf.uri, 'application/pdf')} />
             <Botao rotulo="Compartilhar Word" variante="claro" aoTocar={() => compartilhar(d.docx.uri, DOCX)} />

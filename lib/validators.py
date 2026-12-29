@@ -46,7 +46,7 @@ def formatar_telefone(d: str) -> str:
     return f"({d[:2]}) {d[2:6]}-{d[6:]}"
 
 
-def validar_formulario(form) -> tuple[dict, dict]:
+def validar_formulario(form, max_demanda: int = 5000) -> tuple[dict, dict]:
     """Retorna (dados_limpos, erros)."""
     erros: dict[str, str] = {}
     dados: dict[str, str] = {}
@@ -102,8 +102,8 @@ def validar_formulario(form) -> tuple[dict, dict]:
     demanda = limpar_texto(form.get("demanda", ""), multilinha=True)
     if len(demanda) < 10:
         erros["demanda"] = "Descreva sua demanda (mín. 10 caracteres)."
-    elif len(demanda) > 5000:
-        erros["demanda"] = "Texto muito longo (máx. 5000 caracteres)."
+    elif len(demanda) > max_demanda:
+        erros["demanda"] = f"Texto muito longo (máx. {max_demanda} caracteres)."
     dados["demanda"] = demanda
 
     protocolo = limpar_texto(form.get("protocolo", ""))

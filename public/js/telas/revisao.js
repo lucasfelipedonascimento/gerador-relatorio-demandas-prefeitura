@@ -28,10 +28,9 @@ export async function resumo(raiz, dia) {
       ir('#/dados');
     },
   });
-  // um documento a cada 10 fotos, por bairro
   const atualizar = () => {
-    const n = [...escolhidos].reduce((s, b) => s + Math.ceil(grupos.get(b).filter((o) => o.incluir).length / 10), 0);
-    gerar.textContent = n ? `Gerar ${plural(n, 'documento', 'documentos')}` : 'Escolha um bairro';
+    const n = [...escolhidos].reduce((s, b) => s + grupos.get(b).filter((o) => o.incluir).length, 0);
+    gerar.textContent = n ? `Gerar documento com ${plural(n, 'foto', 'fotos')}` : 'Escolha um bairro';
     gerar.disabled = !n;
   };
 
@@ -53,7 +52,7 @@ export async function resumo(raiz, dia) {
   raiz.append(voltar('#/', 'flutua'), mapa,
     el('div', { class: 'corpo folha-conteudo' },
       el('h1', { class: 'titulo' }, `${plural(lista.length, 'problema', 'problemas')} em ${plural(grupos.size, 'bairro', 'bairros')}`),
-      el('p', { class: 'suave' }, `${textoDia(dia)}. Cada bairro vira um documento. Toque para conferir as fotos.`),
+      el('p', { class: 'suave' }, `${textoDia(dia)}. Toque para conferir as fotos.`),
       cartoes,
       el('div', { class: 'fim' }, gerar,
         botao('Apagar os registros deste dia', {
@@ -91,9 +90,7 @@ export async function revisao(raiz, dia, bairro) {
   });
   const atualizarBotao = () => {
     const n = lista.filter((o) => o.incluir).length;
-    gerar.textContent = !n ? 'Marque um problema' : n > 10
-      ? `Gerar ${Math.ceil(n / 10)} documentos com ${n} fotos`
-      : `Gerar documento com ${plural(n, 'foto', 'fotos')}`;
+    gerar.textContent = n ? `Gerar documento com ${plural(n, 'foto', 'fotos')}` : 'Marque um problema';
     gerar.disabled = !n;
   };
 

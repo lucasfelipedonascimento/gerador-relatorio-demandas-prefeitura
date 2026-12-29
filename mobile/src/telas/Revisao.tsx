@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Mapeamento, { type Registro } from '../../modules/mapeamento';
 import { BorrarArea } from '../BorrarArea';
 import { Mapa } from '../Mapa';
-import { MAX_FOTOS, TIPOS, acentuar, digitos, formatarCep, type Grupo } from '../dados';
+import { TIPOS, plural, acentuar, digitos, formatarCep, type Grupo } from '../dados';
 import { Botao, Caixa, Campo, Cor, Folha, Opcoes, Voltar, avisar, estilos } from '../ui';
 
 /** Confere as fotos de um dia em um bairro antes de gerar o documento. */
@@ -112,9 +112,7 @@ export function Revisao({ grupo, rodando, mudou, voltar, gerar }: {
           ))}
 
           <Botao
-            rotulo={!marcados ? 'Marque um problema' : marcados > MAX_FOTOS
-              ? `Gerar ${Math.ceil(marcados / MAX_FOTOS)} documentos`
-              : 'Gerar documento'}
+            rotulo={marcados ? `Gerar documento com ${plural(marcados, 'foto', 'fotos')}` : 'Marque um problema'}
             apagado={!marcados}
             aoTocar={() => (marcados ? gerar() : avisar('Marque ao menos um problema.'))}
           />

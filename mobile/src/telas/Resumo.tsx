@@ -4,10 +4,10 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import Mapeamento, { type Registro } from '../../modules/mapeamento';
 import { Mapa } from '../Mapa';
-import { MAX_FOTOS, agrupar, plural, textoDia, type Grupo } from '../dados';
+import { agrupar, plural, textoDia, type Grupo } from '../dados';
 import { Botao, Caixa, Cor, Icone, Voltar, avisar, estilos } from '../ui';
 
-/** Os problemas de um dia, por bairro: cada bairro vira um documento. */
+/** Os problemas de um dia, por bairro. */
 export function Resumo({ dia, registros, rodando, mudou, voltar, abrir, gerar }: {
   dia: string;
   registros: Registro[];
@@ -26,7 +26,7 @@ export function Resumo({ dia, registros, rodando, mudou, voltar, abrir, gerar }:
 
   const grupos = agrupar(registros);
   const escolhidos = grupos.filter((g) => !fora.has(g.chave) && g.itens.some((r) => r.incluir));
-  const documentos = escolhidos.reduce((s, g) => s + Math.ceil(g.itens.filter((r) => r.incluir).length / MAX_FOTOS), 0);
+  const fotos = escolhidos.reduce((s, g) => s + g.itens.filter((r) => r.incluir).length, 0);
 
   function apagarDia() {
     if (rodando) return avisar('Encerre o mapeamento antes de apagar.');
@@ -56,7 +56,7 @@ export function Resumo({ dia, registros, rodando, mudou, voltar, abrir, gerar }:
           <Text style={estilos.titulo}>
             {plural(registros.length, 'problema', 'problemas')} em {plural(grupos.length, 'bairro', 'bairros')}
           </Text>
-          <Text style={estilos.suave}>{textoDia(dia)}. Cada bairro vira um documento. Toque para conferir as fotos.</Text>
+          <Text style={estilos.suave}>{textoDia(dia)}. Toque para conferir as fotos.</Text>
           {grupos.map((g) => {
             const ruas = new Set(g.itens.map((r) => r.rua)).size;
             return (
@@ -82,9 +82,9 @@ export function Resumo({ dia, registros, rodando, mudou, voltar, abrir, gerar }:
             );
           })}
           <Botao
-            rotulo={documentos ? `Gerar ${plural(documentos, 'documento', 'documentos')}` : 'Escolha um bairro'}
-            apagado={!documentos}
-            aoTocar={() => (documentos ? gerar(escolhidos) : avisar('Escolha ao menos um bairro.'))}
+            rotulo={fotos ? `Gerar documento com ${plural(fotos, 'foto', 'fotos')}` : 'Escolha um bairro'}
+            apagado={!fotos}
+            aoTocar={() => (fotos ? gerar(escolhidos) : avisar('Escolha ao menos um bairro.'))}
           />
           <Botao rotulo="Apagar os registros deste dia" variante="perigo" aoTocar={apagarDia} />
         </View>

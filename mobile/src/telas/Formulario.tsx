@@ -3,8 +3,8 @@ import { useRef, useState } from 'react';
 import { Image, Pressable, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { MAX_FOTOS, consultarCep, digitos, formatarCep, porRua, textoDemanda, type Grupo } from '../dados';
-import { gerarDocumento, lembrados, lembrar, pedeServidor, salvarServidor, semRostos, servidorSalvo, type Conteudo, type Documento, type Solicitante } from '../documento';
+import { MAX_FOTOS, consultarCep, digitos, duplasDeRuas, formatarCep, porRua, textoDemanda, type Grupo } from '../dados';
+import { gerarDocumento, lembrados, lembrar, semRostos, type Conteudo, type Documento, type Solicitante } from '../documento';
 import { Botao, Caixa, Campo, Cor, Opcoes, Topo, estilos } from '../ui';
 
 const ABERTURA = 'Solicito providências para os problemas abaixo, registrados por fotografia.';
@@ -35,17 +35,18 @@ function cpfValido(c: string) {
   });
 }
 
-/** Cada bairro vira um documento, com no máximo 10 fotos cada. */
-function emPartes(grupos: Grupo[]) {
-  return grupos.flatMap(({ bairro, itens }) => {
-    // mesma rua junta, no texto e nas fotos
-    const marcados = porRua(itens.filter((r) => r.incluir)).flat();
-    const n = Math.ceil(marcados.length / MAX_FOTOS);
-    return Array.from({ length: n }, (_, i) => ({
-      titulo: n > 1 ? `${bairro} (${i + 1} de ${n})` : bairro,
-      itens: marcados.slice(i * MAX_FOTOS, (i + 1) * MAX_FOTOS),
-    }));
-  });
+const marcados = (grupos: Grupo[]) =>
+  [...grupos].sort((a, b) => a.bairro.localeCompare(b.bairro)).flatMap((g) => g.itens.filter((r) => r.incluir));
+
+/** Um documento com tudo, ou vários com até 2 ruas próximas cada. O mapeamento não tem limite de 10 fotos. */
+function emDocumentos(grupos: Grupo[], separados: boolean) {
+  const itens = marcados(grupos);
+  // mesma rua junta, no texto e nas fotos
+  if (!separados) return [{ titulo: 'Solicitação', itens: porRua(itens).flat() }];
+  return duplasDeRuas(itens).map((ruas, i) => ({
+    titulo: `${i + 1}. ${ruas.map((r) => r[0].rua || 'Sem rua identificada').join(' e ')}`,
+    itens: ruas.flat(),
+  }));
 }
 
 /** `grupos` vazio é o preenchimento sem mapear: texto e fotos da galeria. */
@@ -63,13 +64,14 @@ export function Formulario({ grupos, voltar, pronto }: {
   const [fotos, setFotos] = useState<string[]>([]);
   const [protocolo, setProtocolo] = useState('');
   const [print, setPrint] = useState<string | null>(null);
-  const [servidor, setServidor] = useState(() => (pedeServidor ? servidorSalvo() : ''));
   const [erros, setErros] = useState<Record<string, string>>({});
   const [falha, setFalha] = useState('');
   const [situacao, setSituacao] = useState('');
   const cepAtual = useRef('');
   const manual = !grupos;
   rascunho = quem;
+  const [modo, setModo] = useState<'unico' | 'separados'>('unico');
+  const variasRuas = !!grupos && porRua(marcados(grupos)).length > 2;
 
   const mudar = (campo: keyof Solicitante, valor: string) => {
     setQuem((q) => ({ ...q, [campo]: valor }));
@@ -97,14 +99,11 @@ export function Formulario({ grupos, voltar, pronto }: {
     if (digitos(quem.cep).length !== 8) e.cep = 'CEP inválido.';
     if (quem.endereco.trim().length < 3) e.endereco = 'Informe o endereço.';
     if (quem.bairro.trim().length < 2) e.bairro = 'Informe o bairro.';
-    if (pedeServidor && !/^(https:\/\/)?[a-z0-9-]+(\.[a-z0-9-]+)+\/?$/i.test(servidor.trim())) {
-      e.servidor = 'Informe o endereço do sistema, como nome.vercel.app.';
-    }
     if (manual) {
       if (demanda.trim().length < 10) e.demanda = 'Descreva a demanda (mínimo de 10 letras).';
       if (!fotos.length) e.fotos = 'Adicione ao menos uma foto.';
-    } else if (emPartes(grupos).some((p) => textoDemanda(abertura, p.itens).length > 5000)) {
-      e.abertura = 'O texto passou do limite. Encurte a abertura ou as observações.';
+    } else if (emDocumentos(grupos, modo === 'separados').some((p) => textoDemanda(abertura, p.itens).length > 40000)) {
+      e.abertura = 'O texto passou do limite. Gere documentos separados ou encurte as observações.';
     }
     return e;
   }
@@ -127,11 +126,10 @@ export function Formulario({ grupos, voltar, pronto }: {
     }
     try {
       lembrar(lembrarDados ? quem : null);
-      if (pedeServidor) salvarServidor(`https://${servidor.trim().replace(/^https:\/\//i, '').replace(/\/$/, '')}`);
       const dados = { ...quem, regiao: quem.solicitante === 'conselheiro' ? quem.regiao : '' };
       const partes: { titulo: string; conteudo: Conteudo }[] = manual
         ? [{ titulo: 'Solicitação', conteudo: { fotos, demanda } }]
-        : emPartes(grupos).map((p) => ({ titulo: p.titulo, conteudo: { itens: p.itens } }));
+        : emDocumentos(grupos, modo === 'separados').map((p) => ({ titulo: p.titulo, conteudo: { itens: p.itens } }));
       const prontos: Documento[] = [];
       for (const [i, p] of partes.entries()) {
         setSituacao(partes.length > 1 ? `Gerando ${i + 1} de ${partes.length}…` : 'Gerando documento…');
@@ -204,17 +202,22 @@ export function Formulario({ grupos, voltar, pronto }: {
             <Campo rotulo="Texto de abertura" value={abertura} erro={erros.abertura} maxLength={1000} multiline
               ajuda="A lista dos problemas, com os endereços, entra logo abaixo." onChangeText={setAbertura} />
           )}
+          {variasRuas && (
+            <View style={{ gap: 6 }}>
+              <Text style={estilos.forte}>Documentos</Text>
+              <Opcoes opcoes={[['unico', 'Um só'], ['separados', 'Separados']]} valor={modo} aoEscolher={setModo} />
+              <Text style={estilos.suave}>
+                {modo === 'unico' ? 'Todas as ruas no mesmo documento.'
+                  : `${duplasDeRuas(marcados(grupos!)).length} documentos, com até 2 ruas próximas em cada.`}
+              </Text>
+            </View>
+          )}
           <Campo rotulo="Protocolo no app “João Pessoa na Palma da Mão” (opcional)" value={protocolo} maxLength={60} onChangeText={setProtocolo} />
           <Botao rotulo={print ? 'Print adicionado (trocar)' : 'Adicionar print (opcional)'} variante="claro"
             aoTocar={async () => {
               const [novo] = await escolher(false);
               if (novo) setPrint(novo);
             }} />
-
-          {pedeServidor && (
-            <Campo rotulo="Endereço do sistema" value={servidor} erro={erros.servidor} autoCapitalize="none" keyboardType="url"
-              placeholder="nome.vercel.app" ajuda="Onde o Word e o PDF são gerados. Fica salvo neste celular." onChangeText={setServidor} />
-          )}
 
           <View style={estilos.linha}>
             <Caixa rotulo="Lembrar meus dados" marcada={lembrarDados} aoMudar={(v) => {
