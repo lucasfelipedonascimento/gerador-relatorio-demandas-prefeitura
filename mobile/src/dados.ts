@@ -15,7 +15,7 @@ export const TIPOS: Record<string, { nome: string; curto: string; experimental?:
   semaforo: { nome: 'Pedido de instalação de semáforo', curto: 'Novo semáforo' },
   sinalizacao: { nome: 'Pedido de sinalização (placa, faixa ou lombada)', curto: 'Nova sinalização' },
   pichacao: { nome: 'Pichação', curto: 'Pichação', experimental: true },
-  placa: { nome: 'Placa de trânsito danificada', curto: 'Placa danificada', experimental: true },
+  placa: { nome: 'Placa de trânsito vandalizada, suja ou danificada', curto: 'Placa vandalizada', experimental: true },
   calcamento: { nome: 'Rua sem calçamento', curto: 'Sem calçamento', experimental: true },
   calcada: { nome: 'Calçada quebrada ou inexistente', curto: 'Calçada' },
   poda: { nome: 'Árvore caída ou galhos para coleta', curto: 'Poda/galhos', experimental: true },
