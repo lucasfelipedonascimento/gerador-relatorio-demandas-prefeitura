@@ -31,7 +31,10 @@ def _numero(valor, limite):
 
 
 def ler_ocorrencias(bruto: str, total: int) -> list[dict]:
-    """Os registros do mapeamento, um por foto. Lista vazia se o envio não vier ou não conferir."""
+    """Os registros do mapeamento, um por foto. Lista vazia se o envio não vier ou não conferir.
+
+    Fotos seguidas com o mesmo `problema` são do mesmo problema.
+    """
     try:
         itens = json.loads(bruto or "")
     except (ValueError, RecursionError):
@@ -54,6 +57,7 @@ def ler_ocorrencias(bruto: str, total: int) -> list[dict]:
             "lon": _numero(i.get("lon"), 180),
             "obs": texto("obs", 300),
             "gravidade": texto("gravidade", 60),
+            "problema": _numero(i.get("problema"), 1000),
         })
     return saida
 
@@ -64,9 +68,17 @@ def tipo_no_resumo(item: dict) -> str:
 
 
 def agrupar_por_rua(itens: list[dict]) -> list[dict]:
-    """Um bloco por rua, na ordem das fotos; o número de cada item é o da foto."""
+    """Um bloco por rua, na ordem das fotos; `n` numera os problemas e `fotos` diz quais são as de cada um."""
+    problemas: list[dict] = []
+    for foto, item in enumerate(itens):
+        chave = item.get("problema")
+        if problemas and chave is not None and problemas[-1].get("problema") == chave:
+            problemas[-1]["fotos"].append(foto)
+        else:
+            problemas.append({**item, "fotos": [foto]})
+
     grupos: dict[str, list[dict]] = {}
-    for n, item in enumerate(itens, 1):
+    for n, item in enumerate(problemas, 1):
         coord = f"{item['lat']:.5f}, {item['lon']:.5f}" if item["lat"] is not None and item["lon"] is not None else ""
         if not item["rua"]:
             onde = f"Coordenadas {coord}" if coord else "Local não informado"
@@ -88,6 +100,19 @@ def agrupar_por_rua(itens: list[dict]) -> list[dict]:
             i["local"] = f"{nome}, nº {i['numero']}" if i["rua"] and i["numero"] else nome
         ruas.append({"nome": nome, "detalhe": ", ".join(p for p in (cep, ref["bairro"]) if p), "itens": grupo})
     return ruas
+
+
+def numeros_das_fotos(item: dict) -> str:
+    """"3", ou "3–5" quando o problema tem várias (são sempre seguidas)."""
+    primeira, ultima = item["fotos"][0] + 1, item["fotos"][-1] + 1
+    return str(primeira) if primeira == ultima else f"{primeira}–{ultima}"
+
+
+def cartoes(item: dict) -> list[dict]:
+    """Um cartão por foto; do segundo em diante, sem repetir os dados do problema."""
+    mais = {"onde": f"Mais uma foto do problema {item['n']}",
+            "gravidade": "", "quando": "", "anterior": "", "coord": "", "obs": ""}
+    return [{**item, **(mais if k else {}), "foto": f} for k, f in enumerate(item["fotos"])]
 
 
 def plural(n: int, um: str, varios: str) -> str:

@@ -28,7 +28,8 @@ export const salvarSessao = (s) => executar('sessoes', 'readwrite', (t) => t.obj
 export const lerSessao = (id) => executar('sessoes', 'readonly', (t) => t.objectStore('sessoes').get(id));
 export const listarSessoes = async () =>
   (await executar('sessoes', 'readonly', (t) => t.objectStore('sessoes').getAll())).sort((a, b) => b.inicio - a.inicio);
-export const salvarOcorrencia = (o) => executar('ocorrencias', 'readwrite', (t) => t.objectStore('ocorrencias').put(o));
+// `mais` é montada na tela: cada foto continua sendo um registro
+export const salvarOcorrencia = ({ mais, ...o }) => executar('ocorrencias', 'readwrite', (t) => t.objectStore('ocorrencias').put(o));
 export const apagarOcorrencia = (id) => executar('ocorrencias', 'readwrite', (t) => t.objectStore('ocorrencias').delete(id));
 export const listarOcorrencias = async (sessao) =>
   (await executar('ocorrencias', 'readonly', (t) => t.objectStore('ocorrencias').index('sessao').getAll(sessao))).sort((a, b) => a.t - b.t);

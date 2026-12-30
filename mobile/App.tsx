@@ -7,7 +7,7 @@ import { AppState, BackHandler, KeyboardAvoidingView, View } from 'react-native'
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import Mapeamento, { type Estado, type Registro } from './modules/mapeamento';
-import { agrupar, diaDe, marcarAnteriores, type Grupo } from './src/dados';
+import { agrupar, diaDe, marcarAnteriores, unir, type Grupo } from './src/dados';
 import type { Documento } from './src/documento';
 import { listarSolicitacoes } from './src/historico';
 import { lerPermissoes, type Permissoes } from './src/permissoes';
@@ -94,7 +94,7 @@ function Telas() {
   }, [estado?.rodando, rota.nome]);
 
   const rodando = estado?.rodando ?? false;
-  const lista = marcarAnteriores(registros ?? []);
+  const lista = marcarAnteriores(unir(registros ?? []));
   const grupos = agrupar(lista);
   const doDia = rota.nome === 'resumo' ? lista.filter((r) => diaDe(r.quando) === rota.dia) : [];
   const grupo = rota.nome === 'revisao' ? grupos.find((g) => g.chave === rota.chave) : undefined;

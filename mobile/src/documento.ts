@@ -3,7 +3,7 @@ import { Directory, File, Paths } from 'expo-file-system';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 
 import Mapeamento, { type Registro } from '../modules/mapeamento';
-import { data, legenda, textoDemanda, textoGravidade, TIPOS } from './dados';
+import { data, legenda, textoDemanda, textoGravidade, TIPOS, tudo } from './dados';
 
 const LIMITE_ENVIO = 4_000_000; // a Vercel aceita cerca de 4,5 MB por requisição
 const PRESETS = [[1000, 0.6], [800, 0.5], [640, 0.42], [480, 0.42], [400, 0.38]];
@@ -91,7 +91,9 @@ export async function gerarDocumento(
 ): Promise<Documento> {
   const url = `${servidor()}/api/gerar`;
   const itens = 'itens' in conteudo ? conteudo.itens : null;
-  const fotos = 'itens' in conteudo ? conteudo.itens.map((r) => r.foto) : conteudo.fotos;
+  // uma entrada por foto; `problema` diz quais são do mesmo
+  const entradas = 'itens' in conteudo ? conteudo.itens.flatMap((r, problema) => tudo(r).map((f) => ({ r, f, problema }))) : [];
+  const fotos = 'itens' in conteudo ? entradas.map((e) => e.f.foto) : conteudo.fotos;
   const demanda = 'itens' in conteudo ? textoDemanda(extras.abertura, conteudo.itens) : conteudo.demanda.trim();
   const { prontas, app } = await prepararImagens(fotos, extras.print);
   // um envio novo por pedido
@@ -102,16 +104,17 @@ export async function gerarDocumento(
     fd.append('demanda', demanda);
     prontas.forEach((f, i) => {
       fd.append('fotos', f as unknown as Blob);
-      fd.append('legendas', itens ? legenda(itens[i], i) : '');
+      fd.append('legendas', itens ? legenda(entradas[i].r, i) : '');
     });
     if (app) fd.append('print', app as unknown as Blob);
     if (itens) {
       fd.append('mapeado', '1');
       // os registros em campos separados, para o servidor montar o resumo e os cartões
       fd.append('abertura', extras.abertura.trim());
-      fd.append('ocorrencias', JSON.stringify(itens.map((r) => ({
+      fd.append('ocorrencias', JSON.stringify(entradas.map(({ r, f, problema }) => ({
+        problema,
         tipo: TIPOS[r.tipo].nome, rua: r.rua, numero: r.numero || '', bairro: r.bairro, cep: r.cep,
-        quando: data(r.quando), anterior: r.antes ? data(r.antes) : '', lat: r.lat, lon: r.lon, obs: r.obs, gravidade: textoGravidade(r),
+        quando: data(f.quando), anterior: r.antes ? data(r.antes) : '', lat: r.lat, lon: r.lon, obs: r.obs, gravidade: textoGravidade(r),
       }))));
     }
     fd.append('formato', formato);

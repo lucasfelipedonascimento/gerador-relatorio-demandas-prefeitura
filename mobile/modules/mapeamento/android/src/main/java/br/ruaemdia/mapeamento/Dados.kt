@@ -119,6 +119,7 @@ data class Registro(
     var urgente: Boolean = false,
     var escola: Boolean = false, // perto de escola ou hospital
     var resolvido: Long = 0, // quando foi marcado como resolvido; 0 = em aberto
+    var junto: String = "", // id do registro principal, quando é mais uma foto do mesmo problema
 ) {
     fun foto(context: Context) = File(context.filesDir, if (versao == 0) "fotos/$id.jpg" else "fotos/$id-$versao.jpg")
 
@@ -223,7 +224,7 @@ object Registros {
         .put("obs", r.obs).put("incluir", r.incluir).put("versao", r.versao)
         .put("tipoIA", r.tipoIA).put("caixa", r.caixa?.let { c -> JSONArray(c.map { it.toDouble() }) })
         .put("antigo", r.antigo)
-        .put("urgente", r.urgente).put("escola", r.escola).put("resolvido", r.resolvido)
+        .put("urgente", r.urgente).put("escola", r.escola).put("resolvido", r.resolvido).put("junto", r.junto)
         .put("endereco", r.endereco?.let {
             JSONObject().put("rua", it.rua).put("numero", it.numero).put("bairro", it.bairro).put("cep", it.cep)
         })
@@ -245,6 +246,7 @@ object Registros {
         o.optBoolean("urgente"),
         o.optBoolean("escola"),
         o.optLong("resolvido"),
+        o.optString("junto"),
     )
 }
 
@@ -267,7 +269,7 @@ fun exportarDia(context: Context, dia: String): File {
                     .put("tipoIA", r.tipoIA ?: JSONObject.NULL).put("tipo", r.tipo)
                     .put("confianca", r.conf.toDouble())
                     .put("caixa", r.caixa?.let { c -> JSONArray(c.map { it.toDouble() }) } ?: JSONObject.NULL)
-                    .put("incluir", r.incluir).put("obs", r.obs)
+                    .put("incluir", r.incluir).put("obs", r.obs).put("junto", r.junto)
                     // registros antigos da IA só têm a foto com o contorno amarelo desenhado
                     .put("contorno", r.antigo && r.origem == "ia"),
             )
