@@ -8,7 +8,7 @@ export const TIPOS = {
   lixo: { nome: 'Lixo acumulado', responsavel: 'EMLUR' },
   entulho: { nome: 'Coleta de entulho', responsavel: 'EMLUR' },
   mato: { nome: 'Poda e mato alto', responsavel: 'EMLUR' },
-  placa: { nome: 'Placa de trânsito danificada', responsavel: 'SEMOB' },
+  placa: { nome: 'Placa de trânsito vandalizada, suja ou danificada', responsavel: 'SEMOB' },
   faixa: { nome: 'Faixa apagada', responsavel: 'SEMOB' },
   lombada: { nome: 'Lombada apagada', responsavel: 'SEMOB' },
   semaforo: { nome: 'Pedido de semáforo', responsavel: 'SEMOB' },
