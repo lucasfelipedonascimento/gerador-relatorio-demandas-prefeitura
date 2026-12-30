@@ -44,6 +44,33 @@ export const dataCurta = (t: number) => {
 
 export const bairroDe = (r: Registro) => r.bairro || SEM_BAIRRO;
 
+/** O registro principal e as outras fotos do mesmo problema. */
+export const tudo = (r: Registro) => [r, ...(r.mais ?? [])];
+
+/** Cada problema uma vez só, com as fotos juntadas em `mais`. */
+export function unir(registros: Registro[]): Registro[] {
+  const principais = new Set(registros.filter((r) => !r.junto).map((r) => r.id));
+  const mais = new Map<string, Registro[]>();
+  for (const r of registros) if (principais.has(r.junto)) mais.set(r.junto, [...(mais.get(r.junto) ?? []), r]);
+  return registros.filter((r) => !principais.has(r.junto))
+    .map((r) => ({ ...r, mais: mais.get(r.id)?.sort((a, b) => a.quando - b.quando) }));
+}
+
+/** Junta as fotos em um problema só; valem o tipo e o endereço do primeiro. */
+export async function juntar([principal, ...outros]: Registro[]) {
+  const resto = outros.flatMap(tudo);
+  for (const r of resto) await Mapeamento.atualizarRegistro(r.id, { junto: principal.id });
+  await Mapeamento.atualizarRegistro(principal.id, {
+    urgente: principal.urgente || resto.some((r) => r.urgente),
+    escola: principal.escola || resto.some((r) => r.escola),
+  });
+}
+
+/** Desfaz: cada foto volta a ser um problema. */
+export async function separar(r: Registro) {
+  for (const m of r.mais ?? []) await Mapeamento.atualizarRegistro(m.id, { junto: '' });
+}
+
 export type Grupo = { chave: string; dia: string; bairro: string; itens: Registro[] };
 
 /** Um grupo por dia e bairro, do mais recente para o mais antigo. */
@@ -75,7 +102,7 @@ const mesmoLocal = (a: Registro, b: Registro) => a.tipo === b.tipo && a.lat !== 
 export async function resolver(todos: Registro[], alvo: Registro, quando: number) {
   const mudados = todos.filter((r) => r.id === alvo.id
     || (mesmoLocal(r, alvo) && (quando ? !r.resolvido : r.resolvido === alvo.resolvido)));
-  for (const r of mudados) await Mapeamento.atualizarRegistro(r.id, { resolvido: quando });
+  for (const r of mudados.flatMap(tudo)) await Mapeamento.atualizarRegistro(r.id, { resolvido: quando });
 }
 
 /**
@@ -151,6 +178,9 @@ export function duplasDeRuas(itens: Registro[]) {
   return duplas;
 }
 
+const numeros = (n: number[]) =>
+  (n.length > 1 ? `fotos ${n.slice(0, -1).join(', ')} e ${n[n.length - 1]}` : `foto ${n[0]}`);
+
 /** Um bloco por rua (nome, CEP e bairro) com os problemas em tópicos. */
 export function textoDemanda(abertura: string, itens: Registro[]) {
   let foto = 0; // mesma numeração das legendas
@@ -163,7 +193,7 @@ export function textoDemanda(abertura: string, itens: Registro[]) {
     const topicos = grupo.map((r) => {
       const coordenadas = r.lat !== null && r.lon !== null ? `coordenadas ${r.lat.toFixed(5)}, ${r.lon.toFixed(5)}` : 'local não informado';
       const onde = !r.rua ? `, ${coordenadas}` : r.numero ? `, próximo ao nº ${r.numero}` : '';
-      return `- ${TIPOS[r.tipo].nome}${onde} (${data(r.quando)}, foto ${++foto}).${r.antes ? ` Já registrado em ${data(r.antes)}.` : ''}${r.urgente ? ' Urgente.' : ''}${r.escola ? ' Perto de escola ou hospital.' : ''}${r.obs ? ` Obs.: ${r.obs}` : ''}`;
+      return `- ${TIPOS[r.tipo].nome}${onde} (${data(r.quando)}, ${numeros(tudo(r).map(() => ++foto))}).${r.antes ? ` Já registrado em ${data(r.antes)}.` : ''}${r.urgente ? ' Urgente.' : ''}${r.escola ? ' Perto de escola ou hospital.' : ''}${r.obs ? ` Obs.: ${r.obs}` : ''}`;
     });
     return [titulo, ...topicos].join('\n');
   });

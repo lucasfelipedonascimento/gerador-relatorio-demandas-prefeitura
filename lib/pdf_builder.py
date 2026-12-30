@@ -148,7 +148,7 @@ def _resumo(doc):
         return [_p(n, FORTE, 10, cor), _p(tipo, fonte, 10, cor), _p(local, fonte, 10, cor),
                 _p(foto, fonte, 10, d.SUAVE, alignment=2)]
     linhas = [linha("Nº", "Problema", "Local", "Foto", FORTE, d.SUAVE)]
-    linhas += [linha(i["n"], d.tipo_no_resumo(i), i["local"], i["n"]) for i in doc["itens"]]
+    linhas += [linha(i["n"], d.tipo_no_resumo(i), i["local"], d.numeros_das_fotos(i)) for i in doc["itens"]]
     return _tabela(linhas, [26, (LARGURA - 66) * 0.46, (LARGURA - 66) * 0.54, 40], [
         ("LINEBELOW", (0, 0), (-1, -1), 0.75, HexColor(d.LINHA)),
         ("LEFTPADDING", (0, 0), (-1, -1), 3), ("RIGHTPADDING", (0, 0), (-1, -1), 3),
@@ -256,7 +256,7 @@ def _fotos(doc):
     saida = []
     if doc["ruas"]:
         for rua in doc["ruas"]:
-            cartoes = [Cartao(doc["fotos"][i["n"] - 1], i) for i in rua["itens"]]
+            cartoes = [Cartao(doc["fotos"][i["foto"]], i) for p in rua["itens"] for i in d.cartoes(p)]
             fileiras = [Fileira(cartoes[k:k + 2]) for k in range(0, len(cartoes), 2)]
             faixa = _faixa(rua)
             # a faixa da rua nunca fica sozinha no fim da página

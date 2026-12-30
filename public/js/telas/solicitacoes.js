@@ -3,7 +3,7 @@ import { TIPOS, data, el, plural } from '/js/util.js';
 import { botao, icone, ir, topo } from '/js/ui.js';
 import { listarTodasOcorrencias, salvarOcorrencia } from '/js/banco.js';
 import { apagarSolicitacao, lerSolicitacao, listarSolicitacoes, salvarProtocolo } from '/js/historico.js';
-import { agrupar, bairroDe, resolver, textoGravidade } from '/js/ocorrencias.js';
+import { agrupar, bairroDe, resolver, textoGravidade, unir } from '/js/ocorrencias.js';
 import { pedido } from '/js/telas/documento.js';
 
 const nomes = (s) => s.ruas.join(', ') || 'Preenchida sem mapear';
@@ -26,7 +26,7 @@ export function solicitacoes(raiz) {
 export async function solicitacao(raiz, id) {
   const s = lerSolicitacao(id);
   if (!s) { ir('#/solicitacoes'); return undefined; }
-  const todas = await listarTodasOcorrencias();
+  const todas = unir(await listarTodasOcorrencias());
   const miniaturas = [];
   const corpo = el('div', { class: 'corpo' });
 

@@ -37,12 +37,12 @@ export function zip(arquivos) {
 
 export async function exportarZip(ocorrencias) {
   const arquivos = [], dados = [];
-  for (const o of ocorrencias) {
+  for (const o of ocorrencias.flatMap((x) => [x, ...(x.mais || [])])) {
     const foto = `fotos/${o.id}.jpg`;
     arquivos.push({ nome: foto, dados: new Uint8Array(await o.foto.arrayBuffer()) });
     dados.push({
       foto, quando: o.t, origem: o.origem, tipoIA: o.tipoIA ?? null, tipo: o.tipo,
-      confianca: o.conf, caixa: o.caixa ?? null, incluir: o.incluir, obs: o.obs, contorno: false,
+      confianca: o.conf, caixa: o.caixa ?? null, incluir: o.incluir, obs: o.obs, contorno: false, junto: o.junto || '',
     });
   }
   arquivos.push({ nome: 'dados.json', dados: new TextEncoder().encode(JSON.stringify(dados, null, 1)) });

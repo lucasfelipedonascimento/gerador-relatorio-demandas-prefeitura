@@ -10,6 +10,30 @@ export function diaDe(t) {
 export const textoDia = (dia) => dia.split('-').reverse().join('/');
 export const bairroDe = (o) => o.endereco?.bairro || SEM_BAIRRO;
 
+/** O registro principal e as outras fotos do mesmo problema. */
+export const tudo = (o) => [o, ...(o.mais || [])];
+
+/** Cada problema uma vez só, com as fotos juntadas em `mais`. */
+export function unir(registros) {
+  const principais = new Set(registros.filter((o) => !o.junto).map((o) => o.id));
+  const lista = registros.filter((o) => !principais.has(o.junto));
+  for (const p of lista) {
+    const mais = registros.filter((o) => o.junto === p.id && principais.has(o.junto)).sort((a, b) => a.t - b.t);
+    p.mais = mais.length ? mais : undefined;
+  }
+  return lista;
+}
+
+/** Junta as fotos em um problema só; valem o tipo e o endereço do primeiro. Devolve os que mudaram. */
+export function juntar([principal, ...outros]) {
+  const resto = outros.flatMap(tudo);
+  for (const o of resto) { o.junto = principal.id; o.mais = undefined; }
+  principal.mais = [...(principal.mais || []), ...resto];
+  principal.urgente = principal.urgente || resto.some((o) => o.urgente);
+  principal.escola = principal.escola || resto.some((o) => o.escola);
+  return [principal, ...resto];
+}
+
 export function agrupar(lista, chave) {
   const grupos = new Map();
   for (const item of lista) {
@@ -35,8 +59,9 @@ const mesmoLocal = (a, b) => a.tipo === b.tipo && a.lat !== null && b.lat !== nu
  */
 export function resolver(todas, alvo, quando) {
   const mudados = todas.filter((o) => o === alvo || (mesmoLocal(o, alvo) && (quando ? !o.resolvido : o.resolvido === alvo.resolvido)));
-  mudados.forEach((o) => { o.resolvido = quando; });
-  return mudados;
+  const comFotos = mudados.flatMap(tudo);
+  comFotos.forEach((o) => { o.resolvido = quando; });
+  return comFotos;
 }
 
 /**

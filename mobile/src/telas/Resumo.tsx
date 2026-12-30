@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import Mapeamento, { type Registro } from '../../modules/mapeamento';
 import { Mapa } from '../Mapa';
-import { agrupar, jaMapeados, plural, textoDia, vaiNoDocumento, type Grupo } from '../dados';
+import { agrupar, jaMapeados, plural, textoDia, tudo, vaiNoDocumento, type Grupo } from '../dados';
 import { Botao, Caixa, Cor, Icone, Voltar, avisar, estilos } from '../ui';
 
 /** Os problemas de um dia, por bairro. */
@@ -27,7 +27,7 @@ export function Resumo({ dia, registros, rodando, mudou, voltar, abrir, gerar }:
 
   const grupos = agrupar(registros);
   const escolhidos = grupos.filter((g) => !fora.has(g.chave) && g.itens.some(vaiNoDocumento));
-  const fotos = escolhidos.reduce((s, g) => s + g.itens.filter(vaiNoDocumento).length, 0);
+  const fotos = escolhidos.reduce((s, g) => s + g.itens.filter(vaiNoDocumento).flatMap(tudo).length, 0);
 
   // para treinar a IA: quem escolhe o destino do arquivo é a pessoa
   async function exportar() {
@@ -41,13 +41,13 @@ export function Resumo({ dia, registros, rodando, mudou, voltar, abrir, gerar }:
 
   function apagarDia() {
     if (rodando) return avisar('Encerre o mapeamento antes de apagar.');
-    Alert.alert('', `Apagar as ${plural(registros.length, 'foto', 'fotos')} de ${textoDia(dia)}? Não dá para desfazer.`, [
+    Alert.alert('', `Apagar as ${plural(registros.flatMap(tudo).length, 'foto', 'fotos')} de ${textoDia(dia)}? Não dá para desfazer.`, [
       { text: 'Cancelar', style: 'cancel' },
       {
         text: 'Apagar',
         style: 'destructive',
         onPress: async () => {
-          for (const r of registros) await Mapeamento.apagarRegistro(r.id);
+          for (const r of registros.flatMap(tudo)) await Mapeamento.apagarRegistro(r.id);
           await mudou();
         },
       },

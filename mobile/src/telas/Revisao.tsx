@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Mapeamento, { type Registro } from '../../modules/mapeamento';
 import { BorrarArea } from '../BorrarArea';
 import { Mapa } from '../Mapa';
-import { TIPOS, data, plural, acentuar, digitos, formatarCep, resolver, textoGravidade, vaiNoDocumento, type Grupo } from '../dados';
+import { TIPOS, data, plural, acentuar, digitos, formatarCep, resolver, textoGravidade, vaiNoDocumento, juntar, separar as desjuntar, tudo, type Grupo } from '../dados';
 import { Botao, Caixa, Campo, Cor, Folha, Opcoes, Voltar, avisar, estilos } from '../ui';
 
 /** Confere as fotos de um dia em um bairro antes de gerar o documento. */
@@ -19,10 +19,12 @@ export function Revisao({ grupo, registros, rodando, mudou, voltar, gerar }: {
 }) {
   const { bottom } = useSafeAreaInsets();
   const [corrigindo, setCorrigindo] = useState<Registro | null>(null);
-  const [ampliada, setAmpliada] = useState<string | null>(null);
+  const [ampliada, setAmpliada] = useState<Registro | null>(null);
   const [borrando, setBorrando] = useState<Registro | null>(null);
+  // ids escolhidos para virar um problema só, na ordem do toque; null fora desse modo
+  const [juntando, setJuntando] = useState<string[] | null>(null);
   const [percursos, setPercursos] = useState<[number, number][][]>([]);
-  const marcados = grupo.itens.filter(vaiNoDocumento).length;
+  const marcados = grupo.itens.filter(vaiNoDocumento).flatMap(tudo).length;
   // os novos primeiro; depois os já mapeados em outro dia e, no fim, os resolvidos
   const parte = (r: Registro) => (r.resolvido ? 2 : r.antes ? 1 : 0);
   const itens = [...grupo.itens].sort((a, b) => parte(a) - parte(b));
@@ -34,6 +36,17 @@ export function Revisao({ grupo, registros, rodando, mudou, voltar, gerar }: {
     if (rodando) avisar('Encerre o mapeamento para revisar.');
     return !rodando;
   };
+
+  const escolher = (id: string) => setJuntando((j) => j && (j.includes(id) ? j.filter((x) => x !== id) : [...j, id]));
+
+  async function confirmarJuncao() {
+    const escolhidos = (juntando ?? []).flatMap((id) => itens.find((r) => r.id === id) ?? []);
+    if (escolhidos.length < 2) return avisar('Escolha ao menos duas fotos.');
+    if (!livre()) return;
+    await juntar(escolhidos);
+    setJuntando(null);
+    await mudou();
+  }
 
   useEffect(() => {
     Mapeamento.percurso(grupo.dia).then(setPercursos).catch(console.warn);
@@ -86,7 +99,8 @@ export function Revisao({ grupo, registros, rodando, mudou, voltar, gerar }: {
             <Fragment key={r.id}>
             {separar && (i === 0 || parte(r) !== parte(itens[i - 1])) && <Text style={estilos.subtitulo}>{secao(parte(r))}</Text>}
             <View style={[estilos.cartao, estilos.linha, { padding: 10 }]}>
-              <Pressable accessibilityLabel="Ampliar foto" onPress={() => setAmpliada(r.foto)}>
+              <Pressable accessibilityLabel={juntando ? 'Escolher esta foto' : 'Ampliar foto'}
+                onPress={() => (juntando ? escolher(r.id) : setAmpliada(r))}>
                 <Image source={{ uri: r.foto }} style={{ width: 84, height: 84, borderRadius: 12, backgroundColor: Cor.ceu }} />
               </Pressable>
               <View style={estilos.duas}>
@@ -101,16 +115,46 @@ export function Revisao({ grupo, registros, rodando, mudou, voltar, gerar }: {
                 {TIPOS[r.tipo].experimental && !r.manual && (
                   <Text style={estilos.hora}>Detecção experimental. Se não for problema, desmarque.</Text>
                 )}
-                <View style={{ flexDirection: 'row', gap: 20 }}>
+                {!!r.mais && (
+                  <>
+                    <Text style={estilos.hora}>Mesmo problema em {tudo(r).length} fotos:</Text>
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                      {r.mais.map((m) => (
+                        <Pressable key={m.id} accessibilityLabel="Ampliar foto" onPress={() => setAmpliada(m)}>
+                          <Image source={{ uri: m.foto }} style={{ width: 48, height: 48, borderRadius: 8, backgroundColor: Cor.ceu }} />
+                        </Pressable>
+                      ))}
+                    </View>
+                  </>
+                )}
+                {!juntando && <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 20 }}>
                   <Pressable accessibilityRole="button" onPress={() => livre() && setCorrigindo(r)} style={{ minHeight: 40, justifyContent: 'center' }}>
                     <Text style={[estilos.forte, { color: Cor.azul }]}>Corrigir</Text>
                   </Pressable>
                   <Pressable accessibilityRole="button" onPress={() => livre() && setBorrando(r)} style={{ minHeight: 40, justifyContent: 'center' }}>
                     <Text style={[estilos.forte, { color: Cor.azul }]}>Borrar área</Text>
                   </Pressable>
-                </View>
+                  {itens.length > 1 && (
+                    <Pressable accessibilityRole="button" onPress={() => livre() && setJuntando([r.id])} style={{ minHeight: 40, justifyContent: 'center' }}>
+                      <Text style={[estilos.forte, { color: Cor.azul }]}>Juntar</Text>
+                    </Pressable>
+                  )}
+                  {!!r.mais && (
+                    <Pressable accessibilityRole="button" style={{ minHeight: 40, justifyContent: 'center' }}
+                      onPress={async () => {
+                        if (!livre()) return;
+                        await desjuntar(r);
+                        await mudou();
+                      }}>
+                      <Text style={[estilos.forte, { color: Cor.azul }]}>Separar</Text>
+                    </Pressable>
+                  )}
+                </View>}
               </View>
-              {!r.resolvido && <Caixa
+              {juntando && (
+                <Caixa rotulo={`Juntar ${TIPOS[r.tipo].nome}`} marcada={juntando.includes(r.id)} aoMudar={() => escolher(r.id)} />
+              )}
+              {!juntando && !r.resolvido && <Caixa
                 rotulo={`Incluir ${TIPOS[r.tipo].nome} no documento`}
                 marcada={r.incluir}
                 aoMudar={async (v) => {
@@ -123,13 +167,21 @@ export function Revisao({ grupo, registros, rodando, mudou, voltar, gerar }: {
             </Fragment>
           ))}
 
-          <Botao
+          {!juntando && <Botao
             rotulo={marcados ? `Gerar documento com ${plural(marcados, 'foto', 'fotos')}` : 'Marque um problema'}
             apagado={!marcados}
             aoTocar={() => (marcados ? gerar() : avisar('Marque ao menos um problema.'))}
-          />
+          />}
         </View>
       </ScrollView>
+
+      {juntando && (
+        <View style={[estilos.corpo, { paddingBottom: bottom + 12 }]}>
+          <Text style={estilos.suave}>Toque nas outras fotos do mesmo problema. Valem o tipo e o endereço da primeira.</Text>
+          <Botao rotulo={`Juntar ${plural(juntando.length, 'foto escolhida', 'fotos escolhidas')}`} apagado={juntando.length < 2} aoTocar={confirmarJuncao} />
+          <Botao rotulo="Cancelar" variante="claro" aoTocar={() => setJuntando(null)} />
+        </View>
+      )}
 
       <Folha aberta={!!corrigindo} fechar={() => setCorrigindo(null)}>
         {corrigindo && <Correcao registro={corrigindo} registros={registros} mudou={mudou} fechar={() => setCorrigindo(null)} />}
@@ -145,7 +197,12 @@ export function Revisao({ grupo, registros, rodando, mudou, voltar, gerar }: {
         />
       )}
       <Folha aberta={!!ampliada} fechar={() => setAmpliada(null)}>
-        {ampliada && <Image source={{ uri: ampliada }} style={{ width: '100%', height: 460 }} resizeMode="contain" />}
+        {ampliada && <Image source={{ uri: ampliada.foto }} style={{ width: '100%', height: 460 }} resizeMode="contain" />}
+        <Botao rotulo="Borrar área" variante="texto" aoTocar={() => {
+          if (!livre()) return;
+          setBorrando(ampliada);
+          setAmpliada(null);
+        }} />
         <Botao rotulo="Fechar" variante="claro" aoTocar={() => setAmpliada(null)} />
       </Folha>
     </View>
@@ -189,14 +246,14 @@ function Correcao({ registro, registros, mudou, fechar }: {
   }
 
   function apagar() {
-    Alert.alert('', 'Apagar este registro e a foto?', [
+    Alert.alert('', registro.mais ? `Apagar este problema e as ${tudo(registro).length} fotos?` : 'Apagar este registro e a foto?', [
       { text: 'Cancelar', style: 'cancel' },
       {
         text: 'Apagar',
         style: 'destructive',
         onPress: async () => {
           fechar();
-          await Mapeamento.apagarRegistro(registro.id);
+          for (const r of tudo(registro)) await Mapeamento.apagarRegistro(r.id);
           await mudou();
         },
       },

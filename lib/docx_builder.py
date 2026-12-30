@@ -263,7 +263,7 @@ def _resumo(word, doc):
     larguras = [26, (LARGURA - 66) * 0.46, (LARGURA - 66) * 0.54, 40]
     t = _tabela(word, len(doc["itens"]) + 1, larguras, (4, 3, 4))
     linhas = [("Nº", "Problema", "Local", "Foto")]
-    linhas += [(str(i["n"]), d.tipo_no_resumo(i), i["local"], str(i["n"])) for i in doc["itens"]]
+    linhas += [(str(i["n"]), d.tipo_no_resumo(i), i["local"], d.numeros_das_fotos(i)) for i in doc["itens"]]
     for y, (linha, valores) in enumerate(zip(t.rows, linhas)):
         _sem_quebra(linha, cabecalho=y == 0)
         for x, (cel, valor) in enumerate(zip(linha.cells, valores)):
@@ -341,7 +341,8 @@ def _grade(word, cartoes, faixa=None):
 def _fotos(word, doc):
     if doc["ruas"]:
         for rua in doc["ruas"]:
-            _grade(word, [lambda c, i=i: _cartao(c, doc["fotos"][i["n"] - 1], i) for i in rua["itens"]], rua)
+            _grade(word, [lambda c, i=i: _cartao(c, doc["fotos"][i["foto"]], i)
+                          for p in rua["itens"] for i in d.cartoes(p)], rua)
             _espaco(word, 12)
         return
     _secao(word, "Registro fotográfico")

@@ -2,7 +2,7 @@
 import { TIPOS, canvasParaBlob, comprimir, data, digitos, el, formatarCep, plural, emCanvas } from '/js/util.js';
 import { avisar, botao, folha, ir, svg, topo, voltar } from '/js/ui.js';
 import { consultarCep } from '/js/enderecos.js';
-import { duplasDeRuas, porRua, textoGravidade } from '/js/ocorrencias.js';
+import { duplasDeRuas, porRua, textoGravidade, tudo } from '/js/ocorrencias.js';
 import { guardarSolicitacao } from '/js/historico.js';
 import { borrarRostos } from '/js/ia.js';
 
@@ -54,6 +54,8 @@ function emDocumentos(grupos, separados) {
   return duplas.map((ruas) => ({ nome: duplas.length > 1 ? ruas.map(nomeRua).join(' e ') : null, itens: ruas.flat() }));
 }
 
+const numeros = (n) => (n.length > 1 ? `fotos ${n.slice(0, -1).join(', ')} e ${n.at(-1)}` : `foto ${n[0]}`);
+
 /** Um bloco por rua (nome, CEP e bairro) com os problemas em tópicos. */
 function textoDemanda(abertura, itens) {
   let foto = 0; // mesma numeração das legendas
@@ -65,7 +67,7 @@ function textoDemanda(abertura, itens) {
     const topicos = grupo.map((o) => {
       const coordenadas = o.lat !== null ? `coordenadas ${o.lat.toFixed(5)}, ${o.lon.toFixed(5)}` : 'local não informado';
       const onde = !o.endereco?.rua ? `, ${coordenadas}` : o.endereco.numero ? `, próximo ao nº ${o.endereco.numero}` : '';
-      return `- ${TIPOS[o.tipo].nome}${onde} (${data(o.t)}, foto ${++foto}).${o.antes ? ` Já registrado em ${data(o.antes)}.` : ''}${o.urgente ? ' Urgente.' : ''}${o.escola ? ' Perto de escola ou hospital.' : ''}${o.obs ? ` Obs.: ${o.obs}` : ''}`;
+      return `- ${TIPOS[o.tipo].nome}${onde} (${data(o.t)}, ${numeros(tudo(o).map(() => ++foto))}).${o.antes ? ` Já registrado em ${data(o.antes)}.` : ''}${o.urgente ? ' Urgente.' : ''}${o.escola ? ' Perto de escola ou hospital.' : ''}${o.obs ? ` Obs.: ${o.obs}` : ''}`;
     });
     return [titulo, ...topicos].join('\n');
   });
@@ -78,10 +80,13 @@ const legenda = (o, i) => {
   return `Foto ${i + 1}: ${TIPOS[o.tipo].nome}${onde}`.slice(0, 160);
 };
 
+/** Uma entrada por foto; `problema` diz quais são do mesmo. */
+const porFoto = (itens) => itens.flatMap((o, problema) => tudo(o).map((f) => ({ o, f, problema })));
+
 /** Os mesmos registros em campos separados, para o servidor montar o resumo e os cartões. */
-const ocorrencias = (itens) => JSON.stringify(itens.map((o) => ({
-  tipo: TIPOS[o.tipo].nome, rua: o.endereco?.rua || '', numero: o.endereco?.numero || '', bairro: o.endereco?.bairro || '',
-  cep: o.endereco?.cep || '', quando: data(o.t), anterior: o.antes ? data(o.antes) : '', lat: o.lat, lon: o.lon, obs: o.obs || '', gravidade: textoGravidade(o),
+const ocorrencias = (entradas) => JSON.stringify(entradas.map(({ o, f, problema }) => ({
+  problema, tipo: TIPOS[o.tipo].nome, rua: o.endereco?.rua || '', numero: o.endereco?.numero || '', bairro: o.endereco?.bairro || '',
+  cep: o.endereco?.cep || '', quando: data(f.t), anterior: o.antes ? data(o.antes) : '', lat: o.lat, lon: o.lon, obs: o.obs || '', gravidade: textoGravidade(o),
 })));
 
 const b64Blob = (b64, tipo) => new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], { type: tipo });
@@ -271,7 +276,8 @@ export function dados(raiz, manual) {
 
   async function gerarUm(documento, numero) {
     const itens = documento ? documento.itens : null;
-    const { prontas, app } = await prepararImagens(itens ? itens.map((o) => ({ blob: o.foto, caixa: o.caixa })) : fotos, printApp);
+    const entradas = itens ? porFoto(itens) : [];
+    const { prontas, app } = await prepararImagens(itens ? entradas.map(({ f }) => ({ blob: f.foto, caixa: f.caixa })) : fotos, printApp);
     const fd = new FormData();
     fd.append('solicitante', quem);
     fd.append('regiao', quem === 'conselheiro' ? valor('regiao') : '');
@@ -279,14 +285,14 @@ export function dados(raiz, manual) {
     fd.append('demanda', itens ? textoDemanda(valor('abertura'), itens) : valor('demanda'));
     prontas.forEach((b, i) => {
       fd.append('fotos', b, `foto${i + 1}.jpg`);
-      fd.append('legendas', itens ? legenda(itens[i], i) : '');
+      fd.append('legendas', itens ? legenda(entradas[i].o, i) : '');
     });
     if (app) fd.append('print', app, 'print.jpg');
 
     if (itens) {
       fd.append('mapeado', '1');
       fd.append('abertura', valor('abertura').trim());
-      fd.append('ocorrencias', ocorrencias(itens));
+      fd.append('ocorrencias', ocorrencias(entradas));
     }
 
     // com muitas fotos, Word e PDF vêm em pedidos separados para caberem no limite do servidor
@@ -364,7 +370,7 @@ export function dados(raiz, manual) {
           solicitante: quem === 'cidadao' ? 'Cidadão(ã)' : `Conselheiro de Participação Popular, ${valor('regiao')}`,
           nome: valor('nome').trim(),
           demanda: itens ? textoDemanda(valor('abertura'), itens) : valor('demanda').trim(),
-          fotos: (itens ? itens.map((o) => o.foto) : fotos.map((f) => f.blob)).slice(0, 2),
+          fotos: (itens ? porFoto(itens).map(({ f }) => f.foto) : fotos.map((f) => f.blob)).slice(0, 2),
           ...arquivos,
         });
       }
