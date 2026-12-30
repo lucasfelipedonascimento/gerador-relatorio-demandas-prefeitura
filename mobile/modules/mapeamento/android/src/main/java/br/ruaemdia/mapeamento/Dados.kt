@@ -9,6 +9,7 @@ import org.json.JSONObject
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.text.Normalizer
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -44,7 +45,14 @@ fun metros(aLat: Double, aLon: Double, bLat: Double, bLon: Double): Double {
     return hypot(aLat - bLat, x) * 111195
 }
 
-data class Endereco(val rua: String, val numero: Int, val bairro: String, val cep: String) {
+/**
+ * Quando a rua é a divisa entre dois bairros e o GPS não deixa ter certeza do lado,
+ * [outroBairro] guarda o bairro da calçada da frente (com CEP e número de lá) para a pessoa confirmar.
+ */
+data class Endereco(
+    val rua: String, val numero: Int, val bairro: String, val cep: String,
+    val outroBairro: String = "", val outroCep: String = "", val outroNumero: Int = 0,
+) {
     val cepFormatado get() = if (cep.length == 8) "${cep.take(5)}-${cep.drop(5)}" else cep
 }
 
@@ -61,11 +69,18 @@ class Enderecos(context: Context) {
         CharArray(c.remaining()).also { c.get(it) }
     }
 
-    fun buscar(lat: Double, lon: Double): Endereco? {
+    /**
+     * O imóvel mais próximo dá rua, número, bairro e CEP. Com a [precisao] do GPS (m), vê se a rua divide
+     * bairros e se o imóvel mais próximo do outro bairro está quase à mesma distância: então o GPS não dá
+     * certeza do lado e o endereço traz o bairro da calçada da frente, para a pessoa confirmar.
+     * Sem precisão (ponto arrastado no mapa), o ponto é tido como exato.
+     */
+    fun buscar(lat: Double, lon: Double, precisao: Float = 0f): Endereco? {
         val la = lat * 1e5 - lat0
         val lo = lon * 1e5 - lon0
         val cos = cos(Math.toRadians(lat))
         val faixa = RAIO_MAX / METROS_POR_UNIDADE
+        val divisa = (RAIO_DIVISA / METROS_POR_UNIDADE).let { it * it }
         val n = p.size / 4
 
         var a = 0
@@ -76,6 +91,7 @@ class Enderecos(context: Context) {
         }
         var melhor = -1
         var menor = Double.MAX_VALUE
+        val vizinhos = ArrayList<Pair<Int, Double>>() // índice e distância²
         var i = a
         while (i < n && p[i * 4].code <= la + faixa) {
             val dx = (p[i * 4 + 1].code - lo) * cos
@@ -85,18 +101,39 @@ class Enderecos(context: Context) {
                 menor = d
                 melhor = i
             }
+            if (d <= divisa) vizinhos.add(i to d)
             i++
         }
         val distancia = sqrt(menor) * METROS_POR_UNIDADE
         if (melhor < 0 || distancia > RAIO_MAX) return null
-        val r = ruas.getJSONArray(p[melhor * 4 + 2].code)
-        val numero = if (distancia <= RAIO_NUMERO) p[melhor * 4 + 3].code else 0
+        val e = endereco(melhor, distancia)
+        if (precisao <= 0f) return e
+
+        val mesmaRua = vizinhos.filter { (j) -> ruas.getJSONArray(p[j * 4 + 2].code).getString(0) == e.rua }
+            .map { (j, d) -> Triple(j, chave(ruas.getJSONArray(p[j * 4 + 2].code).getString(2)), sqrt(d) * METROS_POR_UNIDADE) }
+        val meu = chave(e.bairro)
+        val conta = mesmaRua.groupingBy { it.second }.eachCount()
+        val outro = mesmaRua.filter { it.second != meu && (conta[it.second] ?: 0) >= FILEIRA_MIN }.minByOrNull { it.third }
+        if (outro == null || outro.third - distancia >= precisao) return e
+        val o = endereco(outro.first, outro.third)
+        return e.copy(outroBairro = o.bairro, outroCep = o.cep, outroNumero = o.numero)
+    }
+
+    private fun endereco(i: Int, distancia: Double): Endereco {
+        val r = ruas.getJSONArray(p[i * 4 + 2].code)
+        val numero = if (distancia <= RAIO_NUMERO) p[i * 4 + 3].code else 0
         return Endereco(r.getString(0), numero, r.getString(2), r.getString(1))
     }
+
+    /** A base tem o mesmo bairro escrito de dois jeitos ("Mucumagro" e "Mucu Magro"). */
+    private fun chave(bairro: String) =
+        Normalizer.normalize(bairro, Normalizer.Form.NFD).lowercase().replace(Regex("[^a-z0-9]"), "")
 
     private companion object {
         const val RAIO_MAX = 150.0
         const val RAIO_NUMERO = 40.0
+        const val RAIO_DIVISA = 60.0 // m: imóveis da mesma rua olhados para ver se ela divide bairros
+        const val FILEIRA_MIN = 3 // imóveis do outro bairro para contar como divisa (um só costuma ser erro da base)
         const val METROS_POR_UNIDADE = 1.11195
     }
 }
@@ -228,6 +265,7 @@ object Registros {
         .put("urgente", r.urgente).put("escola", r.escola).put("resolvido", r.resolvido).put("junto", r.junto).put("orgao", r.orgao)
         .put("endereco", r.endereco?.let {
             JSONObject().put("rua", it.rua).put("numero", it.numero).put("bairro", it.bairro).put("cep", it.cep)
+                .apply { if (it.outroBairro.isNotEmpty()) put("outroBairro", it.outroBairro).put("outroCep", it.outroCep).put("outroNumero", it.outroNumero) }
         })
 
     private fun deJson(o: JSONObject) = Registro(
@@ -235,7 +273,10 @@ object Registros {
         if (o.has("lat")) o.getDouble("lat") else null,
         if (o.has("lon")) o.getDouble("lon") else null,
         o.optJSONObject("endereco")?.let {
-            Endereco(it.getString("rua"), it.getInt("numero"), it.getString("bairro"), it.getString("cep"))
+            Endereco(
+                it.getString("rua"), it.getInt("numero"), it.getString("bairro"), it.getString("cep"),
+                it.optString("outroBairro"), it.optString("outroCep"), it.optInt("outroNumero"),
+            )
         },
         o.getString("origem"),
         o.optString("obs"),

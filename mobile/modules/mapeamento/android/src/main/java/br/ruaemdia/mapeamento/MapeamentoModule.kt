@@ -89,6 +89,9 @@ class MapeamentoModule : Module() {
                     "numero" to (r.endereco?.numero ?: 0),
                     "bairro" to (r.endereco?.bairro ?: ""),
                     "cep" to (r.endereco?.cep ?: ""),
+                    "outroBairro" to (r.endereco?.outroBairro ?: ""),
+                    "outroCep" to (r.endereco?.outroCep ?: ""),
+                    "outroNumero" to (r.endereco?.outroNumero ?: 0),
                     "manual" to (r.origem != "ia"),
                     "obs" to r.obs,
                     "incluir" to r.incluir,
@@ -120,13 +123,18 @@ class MapeamentoModule : Module() {
                 (m["resolvido"] as? Number)?.let { r.resolvido = it.toLong() }
                 (m["lat"] as? Number)?.let { r.lat = it.toDouble() }
                 (m["lon"] as? Number)?.let { r.lon = it.toDouble() }
-                if (listOf("rua", "numero", "bairro", "cep").any { it in m }) {
+                if (listOf("rua", "numero", "bairro", "cep", "outroBairro").any { it in m }) {
                     val e = r.endereco ?: Endereco("", 0, "", "")
+                    // a dúvida entre dois bairros só some quando a tela manda (outroBairro vazio)
+                    val outro = m["outroBairro"] as? String ?: e.outroBairro
                     r.endereco = Endereco(
                         m["rua"] as? String ?: e.rua,
                         (m["numero"] as? Number)?.toInt() ?: e.numero,
                         m["bairro"] as? String ?: e.bairro,
                         m["cep"] as? String ?: e.cep,
+                        outro,
+                        if (outro.isEmpty()) "" else e.outroCep,
+                        if (outro.isEmpty()) 0 else e.outroNumero,
                     ).takeIf { it.rua.isNotEmpty() || it.bairro.isNotEmpty() }
                 }
             }
@@ -176,7 +184,8 @@ class MapeamentoModule : Module() {
         AsyncFunction("enderecoEm") { lat: Double, lon: Double ->
             val base = enderecos ?: Enderecos(context).also { enderecos = it }
             base.buscar(lat, lon)?.let {
-                mapOf("rua" to it.rua, "numero" to it.numero, "bairro" to it.bairro, "cep" to it.cep)
+                // ponto arrastado no mapa: a pessoa escolheu o lugar, não há dúvida de lado
+                mapOf("rua" to it.rua, "numero" to it.numero, "bairro" to it.bairro, "cep" to it.cep, "outroBairro" to "")
             }
         }
 

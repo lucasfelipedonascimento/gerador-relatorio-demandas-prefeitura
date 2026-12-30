@@ -4,6 +4,8 @@ import { controlado } from '/js/offline.js';
 
 const RAIO_MAX = 150; // m: além disso, considera fora da área coberta
 const RAIO_NUMERO = 40; // m: só cita um número de imóvel se ele estiver perto
+const RAIO_DIVISA = 60; // m: imóveis da mesma rua olhados para ver se ela divide bairros
+const FILEIRA_MIN = 3; // imóveis do outro bairro para contar como divisa (um só costuma ser erro da base)
 const METROS_POR_UNIDADE = 1.11195; // 1e-5 grau de latitude
 
 let base = null;
@@ -16,24 +18,52 @@ export function carregarEnderecos() {
   return base;
 }
 
-export async function buscarEndereco(lat, lon) {
+/** A base tem o mesmo bairro escrito de dois jeitos ("Mucumagro" e "Mucu Magro"). */
+export const chaveBairro = (b) => semAcento(b).replace(/[^a-z0-9]/g, '');
+
+/**
+ * O imóvel mais próximo dá rua, número, bairro e CEP. Com a `precisao` do GPS (m), vê se a rua divide
+ * bairros e se o imóvel mais próximo do outro bairro está quase à mesma distância: então o GPS não dá
+ * certeza do lado e `outro` traz o bairro da calçada da frente, para a pessoa confirmar.
+ * Sem precisão (ponto arrastado no mapa), o ponto é tido como exato.
+ */
+export async function buscarEndereco(lat, lon, precisao = 0) {
   const { meta, p } = await carregarEnderecos();
   const la = lat * 1e5 - meta.lat0, lo = lon * 1e5 - meta.lon0;
   const cos = Math.cos((lat * Math.PI) / 180), faixa = RAIO_MAX / METROS_POR_UNIDADE;
+  const divisa = (RAIO_DIVISA / METROS_POR_UNIDADE) ** 2;
 
   let a = 0, b = p.length / 4; // busca binária: primeiro ponto dentro da faixa de latitude
   while (a < b) { const m = (a + b) >> 1; if (p[m * 4] < la - faixa) a = m + 1; else b = m; }
 
   let melhor = -1, menor = Infinity;
+  const vizinhos = []; // [índice, distância²]
   for (let i = a; i < p.length / 4 && p[i * 4] <= la + faixa; i++) {
     const dx = (p[i * 4 + 1] - lo) * cos, dy = p[i * 4] - la, d = dx * dx + dy * dy;
     if (d < menor) { menor = d; melhor = i; }
+    if (d <= divisa) vizinhos.push([i, d]);
   }
   const distancia = Math.sqrt(menor) * METROS_POR_UNIDADE;
   if (melhor < 0 || distancia > RAIO_MAX) return null;
-  const [rua, cep, bairro] = meta.ruas[p[melhor * 4 + 2]];
-  const numero = distancia <= RAIO_NUMERO ? p[melhor * 4 + 3] : 0;
-  return { rua, numero: numero || '', bairro, cep, cidade: meta.cidade, uf: meta.uf };
+
+  const endereco = (i, d) => {
+    const [rua, cep, bairro] = meta.ruas[p[i * 4 + 2]];
+    const numero = d <= RAIO_NUMERO ? p[i * 4 + 3] : 0;
+    return { rua, numero: numero || '', bairro, cep, cidade: meta.cidade, uf: meta.uf };
+  };
+  const e = endereco(melhor, distancia);
+  if (!precisao) return e;
+
+  const mesmaRua = vizinhos.filter(([i]) => meta.ruas[p[i * 4 + 2]][0] === e.rua)
+    .map(([i, d]) => [i, chaveBairro(meta.ruas[p[i * 4 + 2]][2]), Math.sqrt(d) * METROS_POR_UNIDADE]);
+  const meu = chaveBairro(e.bairro);
+  const conta = new Map();
+  for (const [, k] of mesmaRua) conta.set(k, (conta.get(k) || 0) + 1);
+  let outro = null;
+  for (const v of mesmaRua) if (v[1] !== meu && conta.get(v[1]) >= FILEIRA_MIN && (!outro || v[2] < outro[2])) outro = v;
+  if (!outro || outro[2] - distancia >= precisao) return e;
+  const o = endereco(outro[0], outro[2]);
+  return { ...e, outro: { bairro: o.bairro, cep: o.cep, numero: o.numero } };
 }
 
 const semAcento = (s) => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();

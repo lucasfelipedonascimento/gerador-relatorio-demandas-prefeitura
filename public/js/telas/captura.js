@@ -3,6 +3,7 @@ import { TIPOS, canvasParaBlob, el, metros, plural, textoEndereco } from '/js/ut
 import { avisar, botao, folha, icone, ir, voltar } from '/js/ui.js';
 import { apagarSessao, listarTodasOcorrencias, salvarOcorrencia, salvarSessao } from '/js/banco.js';
 import { acentuar, buscarEndereco } from '/js/enderecos.js';
+import { criarGps } from '/js/posicao.js';
 import { analisar, borrarRostos, carregarIA } from '/js/ia.js';
 import { agrupar, bairroDe, diaDe } from '/js/ocorrencias.js';
 
@@ -30,6 +31,7 @@ export async function captura(raiz) {
   let vivo = true, stream = null, relogioGps = null, trava = null, iaPronta = false;
   let pos = null, pontoEndereco = null, salvoEm = 0, ultimoEm = 0, folhaAberta = null, sumir = 0;
   const historico = [];
+  const gps = criarGps(); // média das últimas leituras
   const vistos = new Map(); // tipo -> quando foi visto pela última vez e qual registro
   let fila = Promise.resolve(); // grava uma ocorrência de cada vez, para não duplicar
 
@@ -98,7 +100,8 @@ export async function captura(raiz) {
   // ---------- localização ----------
   async function mostrarEndereco(p) {
     try {
-      let e = await buscarEndereco(p.lat, p.lon);
+      const o = gps.onde() || p;
+      let e = await buscarEndereco(o.lat, o.lon, o.precisao);
       if (!vivo || pos !== p && metros(pos.lat, pos.lon, p.lat, p.lon) > 30) return;
       if (!e) {
         rua.textContent = 'Fora da área coberta';
@@ -121,6 +124,7 @@ export async function captura(raiz) {
 
   function aoLocalizar({ coords, timestamp }) {
     pos = { lat: coords.latitude, lon: coords.longitude, precisao: coords.accuracy, t: timestamp };
+    gps.guardar({ ...pos, vel: coords.speed, rumo: coords.heading });
     if (!pontoEndereco || metros(pontoEndereco.lat, pontoEndereco.lon, pos.lat, pos.lon) > 10) {
       pontoEndereco = pos;
       mostrarEndereco(pos);
@@ -211,7 +215,7 @@ export async function captura(raiz) {
       }
     }
     let endereco = null;
-    if (p) endereco = await buscarEndereco(p.lat, p.lon).catch(() => null);
+    if (p) endereco = await buscarEndereco(p.lat, p.lon, p.precisao).catch(() => null);
     const o = {
       id: crypto.randomUUID(), sessao: sessao.id, tipo, conf, caixa, origem, t: Date.now(),
       tipoIA: origem === 'ia' ? tipo : null,
@@ -240,7 +244,7 @@ export async function captura(raiz) {
     if (folhaAberta) return;
     const quadro = quadroAtual(); // congela a cena no instante do toque
     if (!quadro) { avisar('A câmera ainda não está pronta.'); return; }
-    const p = pos;
+    const p = pos && gps.onde();
     folhaAberta = folha(
       el('form', { method: 'dialog' },
         el('h2', {}, 'O que você viu?'),
@@ -256,7 +260,7 @@ export async function captura(raiz) {
   async function analisarQuadro() {
     const quadro = quadroAtual();
     if (!quadro) return;
-    const p = pos;
+    const p = gps.onde(); // onde a foto foi tirada
     const { achados } = await analisar(quadro);
     if (!vivo) return;
     historico.push(achados.map((a) => a.tipo));

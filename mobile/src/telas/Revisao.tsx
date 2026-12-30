@@ -6,7 +6,7 @@ import Mapeamento, { type Registro } from '../../modules/mapeamento';
 import { BorrarArea } from '../BorrarArea';
 import { Mapa } from '../Mapa';
 import { IDS, ORGAOS, orgaoDe, rodoviaEm, sugerido, type Orgao } from '../orgaos';
-import { TIPOS, data, plural, acentuar, digitos, formatarCep, resolver, textoGravidade, vaiNoDocumento, juntar, separar as desjuntar, tudo, type Grupo } from '../dados';
+import { TIPOS, data, plural, acentuar, digitos, formatarCep, resolver, textoGravidade, vaiNoDocumento, juntar, separar as desjuntar, tudo, escolherLado, type Grupo } from '../dados';
 import { Botao, Caixa, Campo, Cor, Folha, Opcoes, Selo, Voltar, avisar, estilos } from '../ui';
 
 /** Confere as fotos de um dia em um bairro antes de gerar o documento. */
@@ -128,6 +128,12 @@ export function Revisao({ grupo, registros, rodando, mudou, voltar, gerar }: {
                 <Text style={estilos.suave}>
                   {r.rua ? `${r.rua}${r.numero ? `, próximo ao nº ${r.numero}` : ''}` : 'Sem endereço: toque em Corrigir'}
                 </Text>
+                {!!r.outroBairro && !juntando && <Divisa registro={r} escolher={async (bairro) => {
+                  if (!livre()) return;
+                  const n = await escolherLado(registros, r, bairro);
+                  if (n) avisar(`${bairro} também em ${plural(n, 'outro problema', 'outros problemas')} deste trecho da rua.`);
+                  await mudou();
+                }} />}
                 <Selo orgao={orgaoDe(r)} />
                 {!!textoGravidade(r) && <Text style={estilos.erro}>{textoGravidade(r)}</Text>}
                 {r.resolvido ? <Text style={estilos.hora}>Resolvido em {data(r.resolvido)}. Fica fora do documento.</Text>
@@ -231,6 +237,23 @@ export function Revisao({ grupo, registros, rodando, mudou, voltar, gerar }: {
   );
 }
 
+/** A rua divide dois bairros e o GPS não deu certeza do lado: a pessoa escolhe. */
+function Divisa({ registro: r, escolher }: { registro: Registro; escolher: (bairro: string) => void }) {
+  return (
+    <View style={{ backgroundColor: Cor.ceu, borderRadius: 12, padding: 10, gap: 8 }}>
+      <Text style={estilos.normal}>O GPS não deu certeza do lado da rua. Qual é o bairro?</Text>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+        {[r.bairro, r.outroBairro].map((bairro) => (
+          <Pressable key={bairro} accessibilityRole="button" accessibilityLabel={`O bairro é ${bairro}`} onPress={() => escolher(bairro)}
+            style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 12, borderWidth: 2, borderColor: Cor.azul, backgroundColor: Cor.branco }}>
+            <Text style={[estilos.forte, { fontSize: 14, color: Cor.azul }]}>{bairro}</Text>
+          </Pressable>
+        ))}
+      </View>
+    </View>
+  );
+}
+
 function Correcao({ registro, registros, mudou, fechar }: {
   registro: Registro;
   registros: Registro[];
@@ -261,6 +284,7 @@ function Correcao({ registro, registros, mudou, fechar }: {
       escola,
       // só guarda a escolha quando ela contraria o GPS
       orgao: orgao === indicado ? '' : orgao,
+      outroBairro: '', // quem salvou a correção já conferiu o bairro
     });
     fechar();
     await mudou();

@@ -3,7 +3,7 @@ import { TIPOS, data, digitos, el, formatarCep, plural } from '/js/util.js';
 import { avisar, botao, folha, icone, ir, voltar } from '/js/ui.js';
 import { apagarOcorrencia, apagarSessao, listarSessoes, listarTodasOcorrencias, salvarOcorrencia } from '/js/banco.js';
 import { acentuar, buscarEndereco } from '/js/enderecos.js';
-import { SEM_BAIRRO, agrupar, bairroDe, diaDe, marcarAnteriores, resolver, textoDia, textoGravidade, juntar, tudo, unir } from '/js/ocorrencias.js';
+import { SEM_BAIRRO, agrupar, bairroDe, diaDe, marcarAnteriores, mesmoLado, resolver, textoDia, textoGravidade, juntar, tudo, unir } from '/js/ocorrencias.js';
 import { criarMapa } from '/js/mapa.js';
 import { borrarArea } from '/js/borrar.js';
 import { exportarZip } from '/js/exportar.js';
@@ -161,6 +161,23 @@ export async function revisao(raiz, dia, bairro) {
     desenhar();
   }
 
+  /** A rua divide dois bairros e o GPS não deu certeza do lado: a pessoa escolhe. */
+  const divisa = (o) => {
+    const { outro, ...e } = o.endereco;
+    const escolher = async (endereco) => {
+      const vizinhos = mesmoLado(todas, o, endereco.bairro);
+      o.endereco = endereco;
+      for (const v of [o, ...vizinhos]) await salvarOcorrencia(v);
+      if (vizinhos.length) avisar(`${endereco.bairro} também em ${plural(vizinhos.length, 'outro problema', 'outros problemas')} deste trecho da rua.`);
+      desenhar();
+    };
+    return el('div', { class: 'divisa' },
+      el('p', {}, 'O GPS não deu certeza do lado da rua. Qual é o bairro?'),
+      el('div', {},
+        el('button', { type: 'button', 'aria-label': `O bairro é ${e.bairro}`, onclick: () => escolher(e) }, e.bairro),
+        el('button', { type: 'button', 'aria-label': `O bairro é ${outro.bairro}`, onclick: () => escolher({ ...e, ...outro }) }, outro.bairro)));
+  };
+
   const numeroRua = (o) => o.endereco?.numero ? `Próximo ao nº ${o.endereco.numero}` : 'Sem número';
 
   function desenhar() {
@@ -201,6 +218,7 @@ export async function revisao(raiz, dia, bairro) {
         el('p', {}, ruas.size > 1 && o.endereco ? `${o.endereco.rua}, ${numeroRua(o).toLowerCase()}` : o.endereco ? numeroRua(o) : 'Sem endereço: toque em Corrigir'),
         TIPOS[o.tipo].experimental && o.origem === 'ia'
           ? el('p', { class: 'pequeno suave' }, 'Detecção experimental. Se não for problema, desmarque.') : null,
+        o.endereco?.outro && !juntando ? divisa(o) : null,
         seloOrgao(orgaoDe(o)),
         textoGravidade(o) ? el('p', { class: 'urgencia' }, textoGravidade(o)) : null,
         o.resolvido ? el('p', { class: 'pequeno suave' }, `Resolvido em ${data(o.resolvido)}. Fica fora do documento.`)
