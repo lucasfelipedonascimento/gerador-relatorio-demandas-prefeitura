@@ -125,7 +125,7 @@ def gerar():
       print_app = (
           preparar_imagem(print_raw, max_px, qualidade) if print_raw else None
       )
-      doc = montar(dados, fotos, print_app, legendas, abertura, ocorrencias)
+      doc = montar(dados, fotos, print_app, legendas, abertura, ocorrencias, request.form.get("orgao"))
       geradores = {"docx": gerar_docx, "pdf": gerar_pdf}
       arquivos = {f: geradores[f](doc) for f in formatos}
       if sum(map(len, arquivos.values())) <= LIMITE_RESPOSTA:

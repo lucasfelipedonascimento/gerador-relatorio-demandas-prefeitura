@@ -4,6 +4,7 @@ import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 
 import Mapeamento, { type Registro } from '../modules/mapeamento';
 import { data, legenda, textoDemanda, textoGravidade, TIPOS, tudo } from './dados';
+import type { Orgao } from './orgaos';
 
 const LIMITE_ENVIO = 4_000_000; // a Vercel aceita cerca de 4,5 MB por requisição
 const PRESETS = [[1000, 0.6], [800, 0.5], [640, 0.42], [480, 0.42], [400, 0.38]];
@@ -34,6 +35,8 @@ export type Solicitante = {
 
 export type Documento = {
   titulo: string;
+  orgao: Orgao;
+  total: number; // problemas; 0 quando preenchido sem mapear
   pdf: File;
   docx: File;
   previa: { solicitante: string; nome: string; demanda: string; fotos: string[] };
@@ -88,6 +91,7 @@ export async function gerarDocumento(
   conteudo: Conteudo,
   quem: Solicitante,
   extras: { abertura: string; protocolo: string; print: string | null },
+  orgao: Orgao,
 ): Promise<Documento> {
   const url = `${servidor()}/api/gerar`;
   const itens = 'itens' in conteudo ? conteudo.itens : null;
@@ -101,6 +105,7 @@ export async function gerarDocumento(
     const fd = new FormData();
     for (const [campo, valor] of Object.entries(quem)) fd.append(campo, valor);
     fd.append('protocolo', extras.protocolo);
+    fd.append('orgao', orgao);
     fd.append('demanda', demanda);
     prontas.forEach((f, i) => {
       fd.append('fotos', f as unknown as Blob);
@@ -142,6 +147,8 @@ export async function gerarDocumento(
   const sufixo = `_${titulo.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '_').slice(0, 64).replace(/_+$/, '')}`;
   return {
     titulo,
+    orgao,
+    total: itens?.length ?? 0,
     pdf: gravar(json.pdf, sufixo),
     docx: gravar(json.docx, sufixo),
     previa: {

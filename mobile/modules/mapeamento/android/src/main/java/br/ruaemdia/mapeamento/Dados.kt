@@ -120,6 +120,7 @@ data class Registro(
     var escola: Boolean = false, // perto de escola ou hospital
     var resolvido: Long = 0, // quando foi marcado como resolvido; 0 = em aberto
     var junto: String = "", // id do registro principal, quando é mais uma foto do mesmo problema
+    var orgao: String = "", // destino escolhido na revisão; vazio = o sugerido pelo GPS
 ) {
     fun foto(context: Context) = File(context.filesDir, if (versao == 0) "fotos/$id.jpg" else "fotos/$id-$versao.jpg")
 
@@ -224,7 +225,7 @@ object Registros {
         .put("obs", r.obs).put("incluir", r.incluir).put("versao", r.versao)
         .put("tipoIA", r.tipoIA).put("caixa", r.caixa?.let { c -> JSONArray(c.map { it.toDouble() }) })
         .put("antigo", r.antigo)
-        .put("urgente", r.urgente).put("escola", r.escola).put("resolvido", r.resolvido).put("junto", r.junto)
+        .put("urgente", r.urgente).put("escola", r.escola).put("resolvido", r.resolvido).put("junto", r.junto).put("orgao", r.orgao)
         .put("endereco", r.endereco?.let {
             JSONObject().put("rua", it.rua).put("numero", it.numero).put("bairro", it.bairro).put("cep", it.cep)
         })
@@ -247,6 +248,7 @@ object Registros {
         o.optBoolean("escola"),
         o.optLong("resolvido"),
         o.optString("junto"),
+        o.optString("orgao"),
     )
 }
 

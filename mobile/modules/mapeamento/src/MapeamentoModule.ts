@@ -41,11 +41,13 @@ export type Registro = {
   resolvido: number;
   /** Id do registro principal, quando é mais uma foto do mesmo problema. */
   junto: string;
+  /** Destino escolhido na revisão ('dnit', 'der' ou 'mun'); vazio = o sugerido pelo GPS. */
+  orgao: string;
   /** As outras fotos do problema; montada na tela. */
   mais?: Registro[];
 };
 
-export type Correcao = Partial<Pick<Registro, 'tipo' | 'obs' | 'incluir' | 'urgente' | 'escola' | 'resolvido' | 'junto' | 'lat' | 'lon' | 'rua' | 'numero' | 'bairro' | 'cep'>>;
+export type Correcao = Partial<Pick<Registro, 'tipo' | 'obs' | 'incluir' | 'urgente' | 'escola' | 'resolvido' | 'junto' | 'orgao' | 'lat' | 'lon' | 'rua' | 'numero' | 'bairro' | 'cep'>>;
 
 declare class MapeamentoModule extends NativeModule {
   podeSobrepor(): boolean;

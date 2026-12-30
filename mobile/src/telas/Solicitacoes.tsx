@@ -5,9 +5,11 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Mapeamento, { type Registro } from '../../modules/mapeamento';
 import { TIPOS, data, plural, resolver, textoGravidade } from '../dados';
 import { apagarSolicitacao, salvarProtocolo, type Solicitacao } from '../historico';
+import { ORGAOS, type Orgao } from '../orgaos';
 import { Botao, Campo, Cor, Icone, Topo, avisar, estilos } from '../ui';
 
 const nomes = (s: Solicitacao) => s.ruas.join(', ') || 'Preenchida sem mapear';
+const orgaoDaSolicitacao = (s: Solicitacao) => ORGAOS[(s.orgao ?? 'mun') as Orgao] ?? ORGAOS.mun;
 
 export function Solicitacoes({ lista, voltar, abrir }: { lista: Solicitacao[]; voltar: () => void; abrir: (id: string) => void }) {
   const { bottom } = useSafeAreaInsets();
@@ -22,7 +24,7 @@ export function Solicitacoes({ lista, voltar, abrir }: { lista: Solicitacao[]; v
               <View style={estilos.selo}><Icone nome="documento" tamanho={23} cor={Cor.azul} /></View>
               <View style={estilos.duas}>
                 <Text style={estilos.forte}>{data(s.quando)} · {nomes(s)}</Text>
-                <Text style={estilos.hora}>{s.protocolo ? `Protocolo ${s.protocolo}` : 'Sem protocolo: toque para anotar'}</Text>
+                <Text style={estilos.hora}>{orgaoDaSolicitacao(s).curto} · {s.protocolo ? `Protocolo ${s.protocolo}` : 'Sem protocolo: toque para anotar'}</Text>
               </View>
               <Icone nome="seguir" tamanho={20} />
             </Pressable>
@@ -71,7 +73,7 @@ export function Pedido({ solicitacao: s, registros, rodando, mudou, voltar, reit
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[estilos.corpo, { paddingBottom: bottom + 24 }]}>
         <Text style={estilos.titulo}>{nomes(s)}</Text>
         <Text style={estilos.suave}>Gerada em {data(s.quando)}{s.total ? ` com ${plural(s.total, 'problema', 'problemas')}` : ''}.</Text>
-        <Campo rotulo="Protocolo no app “João Pessoa na Palma da Mão”" value={protocolo} maxLength={60}
+        <Campo rotulo={s.orgao === 'dnit' || s.orgao === 'der' ? `Protocolo no ${orgaoDaSolicitacao(s).curto}` : 'Protocolo no app “João Pessoa na Palma da Mão”'} value={protocolo} maxLength={60}
           ajuda="Fica salvo neste celular enquanto você digita."
           onChangeText={(v) => { setProtocolo(v); salvarProtocolo(s.id, v.trim()); }} />
 

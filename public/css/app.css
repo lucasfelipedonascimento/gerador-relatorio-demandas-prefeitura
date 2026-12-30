@@ -173,3 +173,21 @@ dialog h2{font:700 24px/1.2 var(--semi)}
 #aviso{position:fixed;left:50%;transform:translateX(-50%);top:calc(150px + env(safe-area-inset-top));z-index:20;width:max-content;max-width:calc(100% - 32px);pointer-events:none}
 #aviso:empty{display:none}
 #aviso span{display:block;background:var(--tinta);color:#fff;border-radius:14px;padding:10px 16px;box-shadow:0 8px 22px rgba(12,26,58,.3);font-weight:500}
+
+/* destino por órgão: os selos diferem no texto e na claridade, não só na cor */
+.orgao{align-self:flex-start;display:block;width:fit-content;border-radius:8px;padding:2px 8px;font-size:13px;font-weight:600;border:2px solid transparent}
+.orgao.dnit{background:var(--azul-escuro);color:#fff}
+.orgao.der{background:var(--sol);color:var(--tinta)}
+.orgao.mun{background:#fff;color:var(--azul-escuro);border-color:var(--linha)}
+.filtros{display:flex;flex-wrap:wrap;gap:8px}
+.filtros button{min-height:44px;padding:0 14px;border-radius:12px;border:2px solid var(--linha);background:#fff;font-weight:600;font-size:14px}
+.filtros button[aria-pressed=true]{background:var(--azul);border-color:var(--azul);color:#fff}
+.destino{border:0;margin:0;padding:0;display:flex;flex-direction:column;gap:8px;min-width:0}
+.destino legend{font-weight:600;margin-bottom:8px;padding:0}
+.destino label{display:flex;align-items:center;gap:12px;min-height:60px;padding:8px 12px;border-radius:14px;border:2px solid var(--linha);background:#fff}
+.destino label:has(input:checked){border-color:var(--azul);background:var(--ceu)}
+.destino input{width:22px;height:22px;margin:0;flex-shrink:0;accent-color:var(--azul)}
+.destino em{font-style:normal;font-size:12px;font-weight:600;background:var(--tinta);color:#fff;border-radius:6px;padding:1px 7px}
+.documento.cartao{padding:14px;gap:8px}
+.documento .cabeca{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.documento .lado{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}

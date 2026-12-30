@@ -367,7 +367,7 @@ def gerar_docx(doc: dict) -> bytes:
 
     _marca(word, doc)
     _par(word, d.TITULO, 25, d.AZUL_ESCURO, True, antes=16)
-    _par(word, f"{d.DESTINATARIO} · {doc['data_extenso']}", cor=d.SUAVE, depois=12)
+    _par(word, f"{doc['destinatario']} · {doc['data_extenso']}", cor=d.SUAVE, depois=12)
     _quadro(word, doc)
     _espaco(word, 12)
 

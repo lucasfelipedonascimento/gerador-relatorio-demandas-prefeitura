@@ -96,6 +96,7 @@ class MapeamentoModule : Module() {
                     "escola" to r.escola,
                     "resolvido" to r.resolvido.toDouble(),
                     "junto" to r.junto,
+                    "orgao" to r.orgao,
                     "foto" to Uri.fromFile(r.foto(context)).toString(),
                 )
             }
@@ -112,6 +113,7 @@ class MapeamentoModule : Module() {
                 }
                 (m["obs"] as? String)?.let { r.obs = it }
                 (m["junto"] as? String)?.let { r.junto = it }
+                (m["orgao"] as? String)?.let { r.orgao = it }
                 (m["incluir"] as? Boolean)?.let { r.incluir = it }
                 (m["urgente"] as? Boolean)?.let { r.urgente = it }
                 (m["escola"] as? Boolean)?.let { r.escola = it }

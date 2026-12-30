@@ -1,11 +1,13 @@
 import { StatusBar } from 'expo-status-bar';
 import * as Sharing from 'expo-sharing';
-import { Image, ScrollView, Text, View } from 'react-native';
+import { Image, Linking, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle } from 'react-native-svg';
 
+import { plural } from '../dados';
 import { DOCX, salvarEmPasta, type Documento } from '../documento';
-import { Botao, Cor, Letra, Voltar, avisar, estilos } from '../ui';
+import { ORGAOS } from '../orgaos';
+import { Botao, Cor, Letra, Selo, Voltar, avisar, estilos } from '../ui';
 
 export function Pronto({ documentos, voltar }: { documentos: Documento[]; voltar: () => void }) {
   const { top, bottom } = useSafeAreaInsets();
@@ -40,15 +42,32 @@ export function Pronto({ documentos, voltar }: { documentos: Documento[]; voltar
       </View>
       <View style={[estilos.corpo, { flexGrow: 1, backgroundColor: Cor.fundo, borderTopLeftRadius: 26, borderTopRightRadius: 26, marginTop: -26, paddingTop: 24, paddingBottom: bottom + 24 }]}>
         <Text style={[estilos.suave, { textAlign: 'center' }]}>Salve ou envie agora: o servidor não guarda cópia.</Text>
-        {documentos.map((d, i) => (
-          <View key={i} style={{ gap: 10 }}>
-            {documentos.length > 1 && <Text style={estilos.subtitulo}>{d.titulo}</Text>}
-            <Botao rotulo="Compartilhar PDF" aoTocar={() => compartilhar(d.pdf.uri, 'application/pdf')} />
-            <Botao rotulo="Compartilhar Word" variante="claro" aoTocar={() => compartilhar(d.docx.uri, DOCX)} />
-            <Botao rotulo="Salvar em uma pasta" variante="claro"
-              aoTocar={() => salvarEmPasta(d).then(() => avisar('PDF e Word salvos.'), () => avisar('Nada foi salvo.'))} />
-          </View>
-        ))}
+        {documentos.map((d, i) => {
+          const org = ORGAOS[d.orgao];
+          // o que distingue dois documentos do mesmo órgão são as ruas
+          const ruas = d.titulo.replace(/^\d+\. /, '').replace(`${org.curto}: `, '');
+          return (
+            <View key={i} style={[estilos.cartao, { gap: 8, padding: 14 }]}>
+              <View style={[estilos.linha, { justifyContent: 'space-between' }]}>
+                <Selo orgao={d.orgao} />
+                {!!d.total && <Text style={estilos.hora}>{plural(d.total, 'problema', 'problemas')}</Text>}
+              </View>
+              <Text style={estilos.forte}>{org.para}</Text>
+              {documentos.length > 1 && !!ruas && ruas !== org.curto && ruas !== 'Solicitação' && <Text style={estilos.hora}>{ruas}</Text>}
+              <Text style={estilos.hora}>
+                Como enviar: {org.url
+                  ? <Text style={{ color: Cor.azul, textDecorationLine: 'underline' }} accessibilityRole="link" onPress={() => Linking.openURL(org.url!)}>{org.canal}</Text>
+                  : org.canal}
+              </Text>
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                <Botao rotulo="Word" variante="claro" estilo={{ flex: 1 }} aoTocar={() => compartilhar(d.docx.uri, DOCX)} />
+                <Botao rotulo="PDF" estilo={{ flex: 1 }} aoTocar={() => compartilhar(d.pdf.uri, 'application/pdf')} />
+              </View>
+              <Botao rotulo="Salvar em uma pasta" variante="texto"
+                aoTocar={() => salvarEmPasta(d).then(() => avisar('PDF e Word salvos.'), () => avisar('Nada foi salvo.'))} />
+            </View>
+          );
+        })}
         <Botao rotulo="Voltar ao início" variante="texto" aoTocar={voltar} />
       </View>
     </ScrollView>

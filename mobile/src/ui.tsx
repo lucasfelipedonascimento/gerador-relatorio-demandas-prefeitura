@@ -1,3 +1,4 @@
+import { ORGAOS } from './orgaos';
 import type { ReactNode } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, ToastAndroid, View, type TextInputProps } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -181,6 +182,25 @@ export function Folha({ aberta, fechar, children }: { aberta: boolean; fechar: (
         </ScrollView>
       </View>
     </Modal>
+  );
+}
+
+const SELOS = {
+  dnit: [Cor.azulEscuro, Cor.branco, Cor.azulEscuro],
+  der: [Cor.sol, Cor.tinta, Cor.sol],
+  mun: [Cor.branco, Cor.azulEscuro, Cor.linha],
+} as const;
+
+/** Os selos diferem no texto e na claridade, não só na cor. */
+export function Selo({ orgao }: { orgao: keyof typeof SELOS }) {
+  const [fundo, tinta, borda] = SELOS[orgao];
+  return (
+    <Text style={{
+      alignSelf: 'flex-start', overflow: 'hidden', borderRadius: 8, borderWidth: 2, borderColor: borda,
+      backgroundColor: fundo, color: tinta, paddingHorizontal: 8, paddingVertical: 2, fontSize: 13, fontFamily: Letra.forte,
+    }}>
+      {ORGAOS[orgao].selo}
+    </Text>
   );
 }
 

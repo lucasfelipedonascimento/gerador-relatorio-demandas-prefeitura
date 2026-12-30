@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import Mapeamento, { type Registro } from '../../modules/mapeamento';
 import { Mapa } from '../Mapa';
+import { orgaoDe } from '../orgaos';
 import { agrupar, jaMapeados, plural, textoDia, tudo, vaiNoDocumento, type Grupo } from '../dados';
 import { Botao, Caixa, Cor, Icone, Voltar, avisar, estilos } from '../ui';
 
@@ -27,6 +28,7 @@ export function Resumo({ dia, registros, rodando, mudou, voltar, abrir, gerar }:
 
   const grupos = agrupar(registros);
   const escolhidos = grupos.filter((g) => !fora.has(g.chave) && g.itens.some(vaiNoDocumento));
+  const documentos = new Set(escolhidos.flatMap((g) => g.itens.filter(vaiNoDocumento)).map(orgaoDe)).size; // um por órgão
   const fotos = escolhidos.reduce((s, g) => s + g.itens.filter(vaiNoDocumento).flatMap(tudo).length, 0);
 
   // para treinar a IA: quem escolhe o destino do arquivo é a pessoa
@@ -93,7 +95,8 @@ export function Resumo({ dia, registros, rodando, mudou, voltar, abrir, gerar }:
             );
           })}
           <Botao
-            rotulo={fotos ? `Gerar documento com ${plural(fotos, 'foto', 'fotos')}` : 'Escolha um bairro'}
+            rotulo={!fotos ? 'Escolha um bairro'
+              : `Gerar ${documentos > 1 ? `${documentos} documentos` : 'documento'} com ${plural(fotos, 'foto', 'fotos')}`}
             apagado={!fotos}
             aoTocar={() => (fotos ? gerar(escolhidos) : avisar('Escolha ao menos um bairro.'))}
           />

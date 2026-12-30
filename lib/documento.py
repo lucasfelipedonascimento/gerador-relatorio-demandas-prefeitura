@@ -15,7 +15,12 @@ ALERTA = "#b3261e"
 
 LEMA = "Zeladoria urbana registrada por cidadãos"
 TITULO = "Solicitação de providências"
-DESTINATARIO = "À Prefeitura Municipal de João Pessoa"
+# quem cuida do trecho; envios sem o campo (apps antigos) vão para a prefeitura
+DESTINATARIOS = {
+    "mun": "À Prefeitura Municipal de João Pessoa",
+    "dnit": "Ao Departamento Nacional de Infraestrutura de Transportes (DNIT)",
+    "der": "Ao Departamento de Estradas de Rodagem da Paraíba (DER-PB)",
+}
 RODAPE = "Gerado com o Rua em Dia"
 _MESES = ("janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho",
           "agosto", "setembro", "outubro", "novembro", "dezembro")
@@ -119,7 +124,7 @@ def plural(n: int, um: str, varios: str) -> str:
     return f"{n} {um if n == 1 else varios}"
 
 
-def montar(dados: dict, fotos: list, print_app=None, legendas=(), abertura="", ocorrencias=()) -> dict:
+def montar(dados: dict, fotos: list, print_app=None, legendas=(), abertura="", ocorrencias=(), orgao="mun") -> dict:
     """Tudo o que o Word e o PDF mostram.
 
     dados       : dict já validado (regiao, nome, cpf, ...)
@@ -137,6 +142,7 @@ def montar(dados: dict, fotos: list, print_app=None, legendas=(), abertura="", o
     return {
         **dados,
         "solicitante": solicitante,
+        "destinatario": DESTINATARIOS.get(orgao, DESTINATARIOS["mun"]),
         "data_extenso": f"{hoje.day} de {_MESES[hoje.month - 1]} de {hoje.year}",
         "data_curta": hoje.strftime("%d/%m/%Y"),
         "texto": abertura if ruas else dados["demanda"],
