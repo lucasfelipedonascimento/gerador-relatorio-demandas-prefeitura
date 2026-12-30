@@ -24,6 +24,9 @@ private const val LIMIAR = 0.5f // baixo de propósito: borrar um pouco a mais c
 private const val FOLGA = 0.15f
 private const val LADO_PLACA = 384
 private const val LIMIAR_PLACA = 0.3f
+private const val LADO_DETECTOR = 640
+private const val LIMIAR_VEICULO = 0.15f // baixo de propósito: carro borrado ou cortado ainda conta
+private const val LIMIAR_SINAL = 0.5f
 
 /**
  * Acha rostos (YuNet) e placas de veículos e os transforma em mosaico antes de a foto ser gravada.
@@ -32,6 +35,8 @@ private const val LIMIAR_PLACA = 0.3f
 object Rostos {
     private var sessao: OrtSession? = null
     private var sessaoPlaca: OrtSession? = null
+    private var sessaoVeiculo: OrtSession? = null
+    private var sessaoSinal: OrtSession? = null
 
     /** Cópia da foto com os rostos e as placas de veículos borrados. */
     @Synchronized
@@ -180,6 +185,54 @@ object Rostos {
                 }
             }
         }
-        return caixas
+        return soEmVeiculos(context, img, caixas)
+    }
+
+    /**
+     * O detector de placas de carro também dispara em bueiro, areia, lixo e placa de trânsito. Só se borra o que
+     * está dentro de um veículo e fora de uma placa de trânsito.
+     */
+    private fun soEmVeiculos(context: Context, img: Bitmap, candidatas: List<RectF>): List<RectF> {
+        if (candidatas.isEmpty()) return candidatas
+        val veiculo = sessaoVeiculo ?: abrir(context, "veiculo.onnx").also { sessaoVeiculo = it }
+        val sinal = sessaoSinal ?: abrir(context, "placa.onnx").also { sessaoSinal = it }
+        val veiculos = achadasEm(veiculo, img, LIMIAR_VEICULO)
+        val sinais = achadasEm(sinal, img, LIMIAR_SINAL)
+        return candidatas.filter { c ->
+            veiculos.any { it.contains(c.centerX(), c.centerY()) } && sinais.none { it.contains(c.centerX(), c.centerY()) }
+        }
+    }
+
+    private fun abrir(context: Context, nome: String) =
+        OrtEnvironment.getEnvironment().createSession(context.assets.open(nome).use { it.readBytes() })
+
+    /** Caixas de um detector de uma classe, a partir da nota mínima. A foto inteira é esticada para 640 px. */
+    private fun achadasEm(modelo: OrtSession, img: Bitmap, minima: Float): List<RectF> {
+        val tela = Bitmap.createBitmap(LADO_DETECTOR, LADO_DETECTOR, Bitmap.Config.ARGB_8888)
+        Canvas(tela).drawBitmap(img, null, Rect(0, 0, LADO_DETECTOR, LADO_DETECTOR), Paint(Paint.FILTER_BITMAP_FLAG))
+        val n = LADO_DETECTOR * LADO_DETECTOR
+        val px = IntArray(n)
+        tela.getPixels(px, 0, LADO_DETECTOR, 0, 0, LADO_DETECTOR, LADO_DETECTOR)
+        val v = FloatArray(3 * n)
+        for (i in 0 until n) {
+            val c = px[i]
+            v[i] = (c shr 16 and 255) / 255f
+            v[n + i] = (c shr 8 and 255) / 255f
+            v[2 * n + i] = (c and 255) / 255f
+        }
+        val forma = longArrayOf(1, 3, LADO_DETECTOR.toLong(), LADO_DETECTOR.toLong())
+        return OnnxTensor.createTensor(OrtEnvironment.getEnvironment(), FloatBuffer.wrap(v), forma).use { entrada ->
+            modelo.run(mapOf("images" to entrada)).use { r ->
+                val notas = (r.get("notas").get() as OnnxTensor).floatBuffer
+                val caixas = (r.get("caixas").get() as OnnxTensor).floatBuffer // cx, cy, largura, altura
+                (0 until notas.remaining()).filter { notas.get(it) >= minima }.map { i ->
+                    val cx = caixas.get(i * 4)
+                    val cy = caixas.get(i * 4 + 1)
+                    val w = caixas.get(i * 4 + 2)
+                    val h = caixas.get(i * 4 + 3)
+                    RectF(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2)
+                }
+            }
+        }
     }
 }
