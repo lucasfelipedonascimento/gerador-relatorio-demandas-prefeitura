@@ -81,7 +81,7 @@ export function instalar(raiz) {
 export function preparar(raiz) {
   const barra = el('progress', { id: 'carga', max: 100, value: 0 });
   const situacao = el('label', { for: 'carga', style: 'font-weight:600' }, 'Preparando o reconhecimento de imagens');
-  const nota = el('p', { class: 'pequeno suave' }, 'Na primeira vez são cerca de 95 MB. Prefira o Wi-Fi.');
+  const nota = el('p', { class: 'pequeno suave' }, 'Na primeira vez são cerca de 115 MB. Prefira o Wi-Fi.');
   const iniciar = botao('Preparando…', { disabled: true, onclick: () => ir('#/mapear') });
   let vivo = true;
 

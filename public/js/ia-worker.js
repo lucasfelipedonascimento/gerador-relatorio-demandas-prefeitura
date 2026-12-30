@@ -17,9 +17,10 @@ const ENTULHO = { tipos: ['lixo', 'entulho', 'poda'], cortes: [2, 0.8, 2], soRua
 const LIMIAR_PLACA = 0.5, LIMIAR_DANO = 0.8, LADO_RECORTE = 224, MARGEM_PLACA = 0.15;
 const LIMIAR_FAIXA = 0.8; // experimental: corte escolhido nas fotos de validação do treino
 
-let vias, cidade, cena, frases, novos, rosto, faixa, placa, estadoPlaca, entulho, placaCarro;
+let vias, cidade, cena, frases, novos, ehEntulho, rosto, faixa, placa, estadoPlaca, entulho, placaCarro, veiculo;
 const LIMIAR_ROSTO = 0.5; // baixo de propósito: borrar um pouco a mais custa menos que mostrar um rosto
 const LIMIAR_PLACA_CARRO = 0.3;
+const LIMIAR_VEICULO = 0.15; // baixo de propósito: carro borrado ou cortado ainda conta
 const telaDet = new OffscreenCanvas(LADO, LADO).getContext('2d', { willReadFrequently: true });
 const telaCena = new OffscreenCanvas(LADO_CENA, LADO_CENA).getContext('2d', { willReadFrequently: true });
 const telaPlaca = new OffscreenCanvas(LADO_RECORTE, LADO_RECORTE).getContext('2d', { willReadFrequently: true });
@@ -77,10 +78,40 @@ function sobreposicao(a, b) {
   return u > 0 ? i / u : 0;
 }
 
+/** Roda um detector com a foto inteira esticada para 640 px. */
+function rodarEsticada(sessao, img) {
+  telaDet.drawImage(img, 0, 0, img.width, img.height, 0, 0, LADO, LADO);
+  return sessao.run({ images: tensor(telaDet, LADO, [0, 0, 0], [1, 1, 1]) });
+}
+
+/** Caixas [x1, y1, x2, y2] de um detector de uma classe, a partir da nota mínima. */
+async function achadasEm(sessao, img, minima) {
+  const { notas, caixas } = await rodarEsticada(sessao, img);
+  return [...notas.data.keys()].filter((i) => notas.data[i] >= minima).map((i) => {
+    const [cx, cy, w, h] = caixas.data.subarray(i * 4, i * 4 + 4);
+    return [cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2];
+  });
+}
+
+/**
+ * O detector de placas de carro também dispara em bueiro, areia, lixo e placa de trânsito. Só se borra o que
+ * está dentro de um veículo e fora de uma placa de trânsito.
+ */
+async function soEmVeiculos(img, candidatas) {
+  if (!candidatas.length) return candidatas;
+  veiculo ??= await ort.InferenceSession.create('/modelos/veiculo.onnx', { executionProviders: ['wasm'] });
+  placa ??= await ort.InferenceSession.create('/modelos/placa.onnx', { executionProviders: ['wasm'] });
+  const veiculos = await achadasEm(veiculo, img, LIMIAR_VEICULO), sinais = await achadasEm(placa, img, LIMIAR_PLACA);
+  return candidatas.filter(([x, y, w, h]) => {
+    const cx = x + w / 2, cy = y + h / 2;
+    const contem = ([x1, y1, x2, y2]) => cx >= x1 && cx <= x2 && cy >= y1 && cy <= y2;
+    return veiculos.some(contem) && !sinais.some(contem);
+  });
+}
+
 /** Placa de trânsito danificada (experimental). Olha cada placa achada e devolve a de maior chance de dano. */
 async function acharPlacaDanificada(img) {
-  telaDet.drawImage(img, 0, 0, img.width, img.height, 0, 0, LADO, LADO);
-  const { notas, caixas } = await placa.run({ images: tensor(telaDet, LADO, [0, 0, 0], [1, 1, 1]) });
+  const { notas, caixas } = await rodarEsticada(placa, img);
   const candidatas = [...notas.data.keys()].filter((i) => notas.data[i] >= LIMIAR_PLACA)
     .sort((a, b) => notas.data[b] - notas.data[a]);
   const vistas = [];
@@ -116,13 +147,23 @@ function parte(e, norma, lista, n) {
   return p.slice(0, n).reduce((a, b) => a + b, 0) / p.reduce((a, b) => a + b, 0);
 }
 
+/** Chance de ser entulho, pela cabeça treinada sobre o vetor do cena.onnx (public/modelos/cena-entulho.json). */
+function chanceDeEntulho(e, norma) {
+  const { classes, escala, pesos, vies } = ehEntulho;
+  const s = pesos.map((linha, c) => vies[c] + (escala * linha.reduce((acc, w, i) => acc + w * e[i], 0)) / norma);
+  const topo = Math.max(...s), p = s.map((x) => Math.exp(x - topo));
+  return p[classes.indexOf('entulho')] / p.reduce((a, b) => a + b);
+}
+
 /** Lixo, entulho ou mato (só o mais provável) e os tipos novos, que são julgados um a um. */
 async function classificarCena(img) {
   const melhor = {}, dosNovos = {};
+  let entulhado = 0;
   for (const [x, y, m] of recortes(img)) {
     telaCena.drawImage(img, x, y, m, m, 0, 0, LADO_CENA, LADO_CENA);
     const e = (await cena.run({ pixel_values: tensor(telaCena, LADO_CENA, MEDIA, DESVIO) })).image_embeds.data;
     const norma = Math.hypot(...e);
+    entulhado = Math.max(entulhado, chanceDeEntulho(e, norma));
     const s = frases.emb.map((f) => 100 * f.reduce((acc, fx, i) => acc + fx * e[i], 0) / norma);
     const topo = Math.max(...s), p = s.map((x2) => Math.exp(x2 - topo)), total = p.reduce((a, b) => a + b);
     const soma = {};
@@ -136,7 +177,9 @@ async function classificarCena(img) {
   }
   delete melhor.nada;
   // lixo e entulho se confundem: fica só o mais provável
-  const [tipo, conf] = Object.entries(melhor).sort((a, b) => b[1] - a[1])[0];
+  let [tipo, conf] = Object.entries(melhor).sort((a, b) => b[1] - a[1])[0];
+  // as frases chamam pilha de entulho de lixo: aí quem decide é a cabeça treinada
+  if (tipo === 'lixo' && conf >= LIMIAR_CENA && entulhado >= ehEntulho.corte) [tipo, conf] = ['entulho', entulhado];
   return [
     ...(conf >= LIMIAR_CENA ? [{ tipo, conf, caixa: null }] : []),
     ...novos.tipos.filter((t) => dosNovos[t.tipo] >= t.corte).map((t) => ({ tipo: t.tipo, conf: dosNovos[t.tipo], caixa: null })),
@@ -224,7 +267,7 @@ async function acharPlacasDeCarro(img) {
         bw / esc / img.width, bh / esc / img.height]);
     }
   }
-  return caixas;
+  return soEmVeiculos(img, caixas);
 }
 
 async function baixar(url, aoAvancar) {
@@ -246,18 +289,20 @@ self.onmessage = ({ data }) => { fila = fila.then(() => atender(data)); };
 async function atender({ id, acao, imagem }) {
   try {
     if (acao === 'carregar') {
-      const lido = [0, 0, 0, 0, 0, 0, 0], total = 91.9e6; // tamanho somado dos sete modelos
+      const lido = [0, 0, 0, 0, 0, 0, 0, 0], total = 107.3e6; // tamanho somado dos oito modelos
       const avisar = (i) => (n) => { lido[i] = n; self.postMessage({ progresso: Math.min(1, lido.reduce((a, b) => a + b) / total) }); };
-      const [a, b, c, d, g, h, i, f, n] = await Promise.all([
+      const [a, b, c, d, g, h, i, v, f, n, t] = await Promise.all([
         baixar('/modelos/vias.onnx', avisar(0)), baixar('/modelos/cena.onnx', avisar(1)),
         baixar('/modelos/faixa.onnx', avisar(2)), baixar('/modelos/cidade.onnx', avisar(3)),
         baixar('/modelos/placa.onnx', avisar(4)), baixar('/modelos/placa-estado.onnx', avisar(5)),
-        baixar('/modelos/entulho.onnx', avisar(6)),
+        baixar('/modelos/entulho.onnx', avisar(6)), baixar('/modelos/veiculo.onnx', avisar(7)),
         fetch('/modelos/cena.json').then((r) => r.json()),
         fetch('/modelos/cena-novos.json').then((r) => r.json()),
+        fetch('/modelos/cena-entulho.json').then((r) => r.json()),
       ]);
       frases = f;
       novos = n;
+      ehEntulho = t;
       vias = await ort.InferenceSession.create(a, { executionProviders: ['wasm'] });
       cena = await ort.InferenceSession.create(b, { executionProviders: ['wasm'] });
       faixa = await ort.InferenceSession.create(c, { executionProviders: ['wasm'] });
@@ -265,6 +310,7 @@ async function atender({ id, acao, imagem }) {
       placa = await ort.InferenceSession.create(g, { executionProviders: ['wasm'] });
       estadoPlaca = await ort.InferenceSession.create(h, { executionProviders: ['wasm'] });
       entulho = await ort.InferenceSession.create(i, { executionProviders: ['wasm'] });
+      veiculo = await ort.InferenceSession.create(v, { executionProviders: ['wasm'] });
       rosto ??= await ort.InferenceSession.create('/modelos/rosto.onnx', { executionProviders: ['wasm'] });
       placaCarro ??= await ort.InferenceSession.create('/modelos/placa-carro.onnx', { executionProviders: ['wasm'] });
       self.postMessage({ id, ok: true });

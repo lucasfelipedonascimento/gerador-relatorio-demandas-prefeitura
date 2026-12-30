@@ -41,6 +41,7 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
@@ -108,7 +109,8 @@ private const val TAG = "RuaEmDia"
  */
 class MapeamentoService : LifecycleService(), LocationListener {
     private val principal = Handler(Looper.getMainLooper())
-    private val analise = Executors.newSingleThreadExecutor() // IA e gravação, uma coisa por vez
+    private val analise = Executors.newSingleThreadExecutor() // IA, uma análise por vez
+    private val gravacao = Executors.newSingleThreadExecutor() // borrão e gravação: não param a análise
     private val captura = Executors.newSingleThreadExecutor() // câmera: não espera a IA
     private val analisando = AtomicBoolean(false)
     private var flutuante: Flutuante? = null
@@ -121,10 +123,13 @@ class MapeamentoService : LifecycleService(), LocationListener {
 
     // usados somente na thread de análise
     private var ia: Ia? = null
-    private var enderecos: Enderecos? = null
-    private val historico = ArrayDeque<List<String>>()
+    private val historico = ArrayDeque<MutableSet<String>>() // o que cada uma das últimas análises achou
     private class Visto(val quando: Long, val registro: Registro)
-    private val vistos = HashMap<String, Visto>()
+
+    // usados nas threads de análise e de gravação
+    private val enderecos by lazy { runCatching { Enderecos(this) }.onFailure { Log.e(TAG, "sem endereços", it) }.getOrNull() }
+    private val vistos = ConcurrentHashMap<String, Visto>()
+    private val pendentes = ConcurrentHashMap<String, Registro>() // detectados que ainda não foram gravados
     private var inicioAnalise = 0L // thread da câmera
     private var inicioImagem = 0L // thread da câmera
 
@@ -175,7 +180,7 @@ class MapeamentoService : LifecycleService(), LocationListener {
         analise.execute {
             try {
                 Estado.encontradas = hoje().size
-                enderecos = Enderecos(this)
+                enderecos // já deixa carregado
                 ia = Ia(this)
                 Estado.iaPronta = true
             } catch (e: Throwable) {
@@ -320,14 +325,19 @@ class MapeamentoService : LifecycleService(), LocationListener {
         try {
             val modelo = ia ?: return
             val inicio = SystemClock.elapsedRealtime()
-            val achados = modelo.analisar(quadro)
+            val vistosAgora = mutableSetOf<String>()
+            historico.addLast(vistosAgora)
+            if (historico.size > 3) historico.removeFirst()
+            modelo.analisar(quadro) { achados ->
+                if (vistosAgora.isEmpty()) achados.first().let {
+                    Estado.destaque = Destaque(it.tipo, it.caixa, quadro.width.toDouble() / quadro.height, SystemClock.elapsedRealtime())
+                }
+                vistosAgora.addAll(achados.map { it.tipo })
+                aplicarRegras(achados, quadro, pos)
+            }
             Estado.msUltima = SystemClock.elapsedRealtime() - inicio
             Estado.analises++
             if (!Estado.appVisivel) Estado.analisesForaDaTela++
-            achados.firstOrNull()?.let {
-                Estado.destaque = Destaque(it.tipo, it.caixa, quadro.width.toDouble() / quadro.height, SystemClock.elapsedRealtime())
-            }
-            aplicarRegras(achados, quadro, pos)
         } catch (e: Exception) {
             Log.w(TAG, "falha na análise", e)
         } finally {
@@ -346,8 +356,6 @@ class MapeamentoService : LifecycleService(), LocationListener {
 
     // ---------- registro (mesmas regras do PWA) ----------
     private fun aplicarRegras(achados: List<Achado>, quadro: Bitmap, pos: Location?) {
-        historico.addLast(achados.map { it.tipo })
-        if (historico.size > 3) historico.removeFirst()
         if (pos == null) return
         for (a in achados) {
             if (a.conf < CONF_DIRETA && historico.count { a.tipo in it } < 2) continue
@@ -356,7 +364,7 @@ class MapeamentoService : LifecycleService(), LocationListener {
             // visto sem interrupção enquanto o carro anda também é o mesmo problema
             val continuo = visto != null && agora - visto.quando < FOLGA_CONTINUA && perto(visto.registro, pos, RAIO_CONTINUO)
             val igual = if (continuo) visto!!.registro
-            else hoje().find { it.tipo == a.tipo && perto(it, pos, RAIO_REPETIDO) }
+            else (hoje() + pendentes.values).find { it.tipo == a.tipo && perto(it, pos, RAIO_REPETIDO) }
             if (igual != null) {
                 vistos[a.tipo] = Visto(agora, igual)
                 // mesma ocorrência vista melhor: troca só a foto
@@ -365,12 +373,32 @@ class MapeamentoService : LifecycleService(), LocationListener {
                     igual.tipoIA = a.tipo
                     igual.antigo = false
                     igual.caixa = a.caixa?.let(::lados)
-                    val limpa = Rostos.borrar(this, quadro)
-                    Registros.salvar(this, igual, marcado(limpa, a.caixa), limpa.takeIf { a.caixa != null })
+                    gravacao.execute {
+                        try {
+                            val limpa = Rostos.borrar(this, quadro)
+                            Registros.salvar(this, igual, marcado(limpa, a.caixa), limpa.takeIf { a.caixa != null })
+                        } catch (e: Exception) {
+                            Log.w(TAG, "falha ao trocar a foto", e)
+                        }
+                    }
                 }
                 continue
             }
-            vistos[a.tipo] = Visto(agora, gravar(a.tipo, a.conf, "ia", Rostos.borrar(this, quadro), pos, a.caixa))
+            val novo = criar(a.tipo, a.conf, "ia", pos, a.caixa)
+            vistos[a.tipo] = Visto(agora, novo)
+            pendentes[novo.id] = novo
+            gravacao.execute {
+                try {
+                    gravar(novo, quadro, a.caixa)
+                    vibrar()
+                } catch (e: Exception) {
+                    Log.e(TAG, "falha ao salvar", e)
+                    vistos.remove(a.tipo) // a próxima análise tenta de novo
+                    avisarFalha()
+                } finally {
+                    pendentes.remove(novo.id)
+                }
+            }
         }
     }
 
@@ -398,22 +426,28 @@ class MapeamentoService : LifecycleService(), LocationListener {
 
     private fun lados(c: RectF) = listOf(c.left, c.top, c.width(), c.height())
 
-    private fun gravar(tipo: String, conf: Float, origem: String, quadro: Bitmap, pos: Location?, caixa: RectF? = null): Registro {
-        val endereco = pos?.let { enderecos?.buscar(it.latitude, it.longitude) }
-        val r = Registro(
-            UUID.randomUUID().toString(), tipo, conf, System.currentTimeMillis(),
-            pos?.latitude, pos?.longitude, endereco, origem,
-            tipoIA = tipo.takeIf { origem == "ia" }, caixa = caixa?.let(::lados),
-        )
+    private fun criar(tipo: String, conf: Float, origem: String, pos: Location?, caixa: RectF? = null) = Registro(
+        UUID.randomUUID().toString(), tipo, conf, System.currentTimeMillis(),
+        pos?.latitude, pos?.longitude, pos?.let { enderecos?.buscar(it.latitude, it.longitude) }, origem,
+        tipoIA = tipo.takeIf { origem == "ia" }, caixa = caixa?.let(::lados),
+    )
+
+    /** Grava a foto, já borrada aqui, e avisa na tela. Só na thread de gravação. */
+    private fun gravar(r: Registro, foto: Bitmap, caixa: RectF? = null) {
+        val quadro = Rostos.borrar(this, foto)
+        val pos = r.lat?.let { lat -> r.lon?.let { lon -> lat to lon } }
         Registros.salvar(this, r, marcado(quadro, caixa), quadro.takeIf { caixa != null })
         Estado.encontradas = hoje().size
-        vibrar()
         val antigo = pos != null && Registros.todos(this).any {
-            it.tipo == tipo && it.incluir && it.resolvido == 0L && diaDe(it.t) < diaDe(r.t) && perto(it, pos, RAIO_REPETIDO)
+            it.tipo == r.tipo && it.incluir && it.resolvido == 0L && diaDe(it.t) < diaDe(r.t) &&
+                it.lat != null && it.lon != null && metros(it.lat!!, it.lon!!, pos.first, pos.second) < RAIO_REPETIDO
         }
         val aviso = if (antigo) "já mapeado antes" else "registrado"
-        principal.post { flutuante?.avisar("${TIPOS[tipo]} $aviso", endereco?.bairro) }
-        return r
+        principal.post { flutuante?.avisar("${TIPOS[r.tipo]} $aviso", r.endereco?.bairro) }
+    }
+
+    private fun avisarFalha() {
+        principal.post { flutuante?.avisar("Não foi possível salvar", "O celular pode estar sem espaço") }
     }
 
     private fun vibrar() {
@@ -424,13 +458,14 @@ class MapeamentoService : LifecycleService(), LocationListener {
 
     // ---------- comandos do botão flutuante ----------
     fun marcar(tipo: String, quadro: Bitmap) {
+        vibrar() // na hora do toque: quem está andando não precisa esperar olhando a tela
         val pos = Estado.posicao.takeIf { Estado.gpsBom() }
-        analise.execute {
+        gravacao.execute {
             try {
-                gravar(tipo, 1f, "manual", Rostos.borrar(this, quadro), pos)
+                gravar(criar(tipo, 1f, "manual", pos), quadro)
             } catch (e: Exception) {
                 Log.e(TAG, "falha ao salvar", e)
-                principal.post { flutuante?.avisar("Não foi possível salvar", "O celular pode estar sem espaço") }
+                avisarFalha()
             }
         }
     }
@@ -476,7 +511,8 @@ class MapeamentoService : LifecycleService(), LocationListener {
         provedor?.unbindAll()
         captura.shutdown()
         trava?.takeIf { it.isHeld }?.release()
-        analise.execute { ia?.close(); ia = null }
+        // a gravação só fecha depois da última análise, que ainda pode mandar salvar
+        analise.execute { ia?.close(); ia = null; gravacao.shutdown() }
         analise.shutdown()
         super.onDestroy()
     }
