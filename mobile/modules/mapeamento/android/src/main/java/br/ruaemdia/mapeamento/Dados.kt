@@ -32,7 +32,7 @@ val TIPOS = linkedMapOf(
     "semaforo" to "Novo semáforo",
     "sinalizacao" to "Nova sinalização",
     "pichacao" to "Pichação",
-    "placa" to "Placa danificada",
+    "placa" to "Placa vandalizada",
     "calcamento" to "Sem calçamento",
     "calcada" to "Calçada",
     "poda" to "Poda/galhos",
