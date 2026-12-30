@@ -348,7 +348,7 @@ def gerar_pdf(doc: dict) -> bytes:
     fluxo = [
         NextPageTemplate("demais"), Cabecalho(doc["protocolo"]), Spacer(1, 18),
         _p(d.TITULO, SEMI, 25, d.AZUL_ESCURO, 1.1),
-        _p(f"{d.DESTINATARIO} · {doc['data_extenso']}", cor=d.SUAVE), Spacer(1, 14),
+        _p(f"{doc['destinatario']} · {doc['data_extenso']}", cor=d.SUAVE), Spacer(1, 14),
         _quadro(doc), Spacer(1, 14),
     ]
     paragrafos = [_p(x, spaceAfter=5) if x.strip() else Spacer(1, 7) for x in doc["texto"].split("\n")] if doc["texto"] else []

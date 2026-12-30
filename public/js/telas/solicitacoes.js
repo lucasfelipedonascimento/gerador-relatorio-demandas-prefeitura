@@ -5,8 +5,10 @@ import { listarTodasOcorrencias, salvarOcorrencia } from '/js/banco.js';
 import { apagarSolicitacao, lerSolicitacao, listarSolicitacoes, salvarProtocolo } from '/js/historico.js';
 import { agrupar, bairroDe, resolver, textoGravidade, unir } from '/js/ocorrencias.js';
 import { pedido } from '/js/telas/documento.js';
+import { ORGAOS, carregarRodovias } from '/js/orgaos.js';
 
 const nomes = (s) => s.ruas.join(', ') || 'Preenchida sem mapear';
+const orgaoDaSolicitacao = (s) => ORGAOS[s.orgao] || ORGAOS.mun; // antigas não têm o campo
 
 export function solicitacoes(raiz) {
   const lista = listarSolicitacoes();
@@ -18,7 +20,7 @@ export function solicitacoes(raiz) {
         el('span', { class: 'selo' }, icone('documento', 23)),
         el('span', { class: 'duas' },
           el('b', {}, `${data(s.quando)} · ${nomes(s)}`),
-          el('span', {}, s.protocolo ? `Protocolo ${s.protocolo}` : 'Sem protocolo: toque para anotar')),
+          el('span', {}, `${orgaoDaSolicitacao(s).curto} · ${s.protocolo ? `Protocolo ${s.protocolo}` : 'Sem protocolo: toque para anotar'}`)),
         icone('seguir', 20))))),
       el('p', { class: 'pequeno suave centro' }, 'A lista fica só neste celular.')));
 }
@@ -26,6 +28,7 @@ export function solicitacoes(raiz) {
 export async function solicitacao(raiz, id) {
   const s = lerSolicitacao(id);
   if (!s) { ir('#/solicitacoes'); return undefined; }
+  await carregarRodovias();
   const todas = unir(await listarTodasOcorrencias());
   const miniaturas = [];
   const corpo = el('div', { class: 'corpo' });
@@ -74,7 +77,7 @@ export async function solicitacao(raiz, id) {
       el('h1', { class: 'titulo' }, nomes(s)),
       el('p', { class: 'suave' }, `Gerada em ${data(s.quando)}${s.total ? ` com ${plural(s.total, 'problema', 'problemas')}` : ''}.`),
       el('div', { class: 'campo' },
-        el('label', { for: 'protocolo' }, 'Protocolo no app “João Pessoa na Palma da Mão”'), protocolo,
+        el('label', { for: 'protocolo' }, s.orgao === 'dnit' || s.orgao === 'der' ? `Protocolo no ${orgaoDaSolicitacao(s).curto}` : 'Protocolo no app “João Pessoa na Palma da Mão”'), protocolo,
         el('p', { class: 'pequeno suave' }, 'Fica salvo neste celular enquanto você digita.')),
       ...cartoes,
       el('div', { class: 'fim' },

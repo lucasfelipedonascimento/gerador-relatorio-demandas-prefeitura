@@ -5,6 +5,7 @@ import { consultarCep } from '/js/enderecos.js';
 import { duplasDeRuas, porRua, textoGravidade, tudo } from '/js/ocorrencias.js';
 import { guardarSolicitacao } from '/js/historico.js';
 import { borrarRostos } from '/js/ia.js';
+import { ORGAOS, orgaoDe } from '/js/orgaos.js';
 
 const MAX_FOTOS = 10;
 const LIMITE_ENVIO = 4_000_000; // a Vercel aceita cerca de 4,5 MB por requisição
@@ -45,13 +46,19 @@ function lembrados() {
 
 const nomeRua = (itens) => itens[0].endereco?.rua || 'Sem rua identificada';
 
-/** Um documento com tudo, ou vários com até 2 ruas próximas cada. O mapeamento não tem limite de 10 fotos. */
+/** Um documento por órgão, com tudo dele ou dividido em até 2 ruas próximas. O mapeamento não tem limite de 10 fotos. */
 function emDocumentos(grupos, separados) {
-  const itens = [...grupos].sort((a, b) => a.bairro.localeCompare(b.bairro)).flatMap((g) => g.itens);
-  // mesma rua junta, no texto e nas fotos
-  if (!separados) return [{ nome: null, itens: porRua(itens).flat() }];
-  const duplas = duplasDeRuas(itens);
-  return duplas.map((ruas) => ({ nome: duplas.length > 1 ? ruas.map(nomeRua).join(' e ') : null, itens: ruas.flat() }));
+  const todos = [...grupos].sort((a, b) => a.bairro.localeCompare(b.bairro)).flatMap((g) => g.itens);
+  const porOrgao = Object.keys(ORGAOS).map((orgao) => [orgao, todos.filter((o) => orgaoDe(o) === orgao)]).filter(([, i]) => i.length);
+  return porOrgao.flatMap(([orgao, itens]) => {
+    // mesma rua junta, no texto e nas fotos
+    const partes = separados ? duplasDeRuas(itens).map((ruas) => ({ ruas: ruas.map(nomeRua).join(' e '), itens: ruas.flat() }))
+      : [{ ruas: null, itens: porRua(itens).flat() }];
+    return partes.map((p) => {
+      const nome = [porOrgao.length > 1 && ORGAOS[orgao].curto, partes.length > 1 && p.ruas].filter(Boolean).join(': ');
+      return { orgao, nome: nome || null, itens: p.itens };
+    });
+  });
 }
 
 const numeros = (n) => (n.length > 1 ? `fotos ${n.slice(0, -1).join(', ')} e ${n.at(-1)}` : `foto ${n[0]}`);
@@ -213,6 +220,10 @@ export function dados(raiz, manual) {
   }
 
   // ---------- um documento ou vários ----------
+  const orgaos = manual ? [] : [...new Set(pedido.grupos.flatMap((g) => g.itens).map(orgaoDe))];
+  if (orgaos.length > 1) {
+    extras.push(el('p', { class: 'nota' }, `Sai um documento para cada órgão: ${orgaos.map((o) => ORGAOS[o].curto).join(', ')}.`));
+  }
   const variasRuas = !manual && porRua(pedido.grupos.flatMap((g) => g.itens)).length > 2;
   if (variasRuas) {
     const nota = el('p', { class: 'pequeno suave' });
@@ -223,7 +234,8 @@ export function dados(raiz, manual) {
       separados = novo;
       modos.forEach((b, i) => b.setAttribute('aria-pressed', String(!!i === separados)));
       const n = emDocumentos(pedido.grupos, separados).length;
-      nota.textContent = separados ? `${n} documentos, com até 2 ruas próximas em cada.` : 'Todas as ruas no mesmo documento.';
+      nota.textContent = separados ? `${n} documentos, com até 2 ruas próximas em cada.`
+        : orgaos.length > 1 ? 'Todas as ruas de cada órgão no mesmo documento.' : 'Todas as ruas no mesmo documento.';
     }
     escolherModo(false);
     extras.push(el('div', { class: 'campo' }, el('span', { style: 'font-weight:600' }, 'Documentos'), el('div', { class: 'abas' }, modos), nota));
@@ -281,13 +293,17 @@ export function dados(raiz, manual) {
     const fd = new FormData();
     fd.append('solicitante', quem);
     fd.append('regiao', quem === 'conselheiro' ? valor('regiao') : '');
-    for (const id of ['nome', 'cpf', 'cep', 'endereco', 'bairro', 'telefone', 'protocolo']) fd.append(id, valor(id));
+    for (const id of ['nome', 'cpf', 'cep', 'endereco', 'bairro', 'telefone']) fd.append(id, valor(id));
+    const orgao = documento?.orgao || 'mun';
+    fd.append('orgao', orgao);
+    // o protocolo e o print são do app da prefeitura
+    fd.append('protocolo', orgao === 'mun' ? valor('protocolo') : '');
     fd.append('demanda', itens ? textoDemanda(valor('abertura'), itens) : valor('demanda'));
     prontas.forEach((b, i) => {
       fd.append('fotos', b, `foto${i + 1}.jpg`);
       fd.append('legendas', itens ? legenda(entradas[i].o, i) : '');
     });
-    if (app) fd.append('print', app, 'print.jpg');
+    if (app && orgao === 'mun') fd.append('print', app, 'print.jpg');
 
     if (itens) {
       fd.append('mapeado', '1');
@@ -362,11 +378,13 @@ export function dados(raiz, manual) {
         const arquivos = await gerarUm(documento, i + 1);
         const itens = documento?.itens;
         guardarSolicitacao({
-          id: `${Date.now()}-${i}`, quando: Date.now(), protocolo: valor('protocolo').trim(),
+          id: `${Date.now()}-${i}`, quando: Date.now(), orgao: documento?.orgao || 'mun',
+          protocolo: (documento?.orgao || 'mun') === 'mun' ? valor('protocolo').trim() : '',
           ruas: itens ? porRua(itens).map(nomeRua) : [], registros: itens ? itens.map((o) => o.id) : [], total: itens?.length || 0,
         });
         prontos.push({
           titulo: documento?.nome || 'Solicitação',
+          orgao: documento?.orgao || 'mun', total: itens?.length || 0,
           solicitante: quem === 'cidadao' ? 'Cidadão(ã)' : `Conselheiro de Participação Popular, ${valor('regiao')}`,
           nome: valor('nome').trim(),
           demanda: itens ? textoDemanda(valor('abertura'), itens) : valor('demanda').trim(),
@@ -400,16 +418,26 @@ export function pronto(raiz) {
   const primeiro = resultado[0];
 
   async function compartilhar(arquivos) {
-    try { await navigator.share({ files: arquivos, title: 'Solicitação à Prefeitura' }); } catch (e) {
+    try { await navigator.share({ files: arquivos, title: 'Solicitação de providências' }); } catch (e) {
       if (e.name !== 'AbortError') avisar('Não foi possível compartilhar. Baixe o arquivo.');
     }
   }
 
-  const bloco = (d) => el('div', { class: 'documento' },
-    resultado.length > 1 ? el('h2', {}, d.titulo) : null,
-    botao('Baixar PDF', { href: url(d.pdf), download: d.pdf.name }),
-    botao('Baixar Word', { href: url(d.docx), download: d.docx.name }, 'claro'),
-    navigator.canShare?.({ files: [d.pdf] }) ? botao('Compartilhar', { onclick: () => compartilhar([d.pdf]) }, 'claro') : null);
+  const bloco = (d) => {
+    const org = ORGAOS[d.orgao];
+    const ruas = d.titulo.replace(`${org.curto}: `, '');
+    return el('div', { class: 'cartao documento' },
+      el('div', { class: 'cabeca' }, el('span', { class: `orgao ${d.orgao}` }, org.selo),
+        d.total ? el('span', { class: 'pequeno suave' }, plural(d.total, 'problema', 'problemas')) : null),
+      el('strong', {}, org.para),
+      resultado.length > 1 && ![org.curto, 'Solicitação'].includes(ruas) ? el('p', { class: 'pequeno' }, ruas) : null,
+      el('p', { class: 'pequeno suave' }, 'Como enviar: ',
+        org.url ? el('a', { href: org.url, target: '_blank', rel: 'noopener' }, org.canal) : org.canal),
+      el('div', { class: 'lado' },
+        botao('Word', { href: url(d.docx), download: d.docx.name }, 'claro'),
+        botao('PDF', { href: url(d.pdf), download: d.pdf.name })),
+      navigator.canShare?.({ files: [d.pdf] }) ? botao('Compartilhar', { onclick: () => compartilhar([d.pdf]) }, 'texto') : null);
+  };
 
   const [primeiraLinha, ...resto] = primeiro.demanda.split('\n').filter(Boolean);
   const folhaPapel = el('div', { class: 'folha-papel', 'aria-hidden': 'true' },

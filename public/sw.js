@@ -6,7 +6,7 @@ const APP = 'rua-app-1', PESADOS = 'rua-pesados-2';
 const CASCA = [
   '/', '/index.html', '/manifest.webmanifest', '/css/app.css',
   '/js/app.js', '/js/util.js', '/js/ui.js', '/js/banco.js', '/js/enderecos.js', '/js/ia.js', '/js/ia-worker.js',
-  '/js/instalacao.js', '/js/offline.js', '/js/borrar.js', '/js/exportar.js', '/js/historico.js', '/js/telas/solicitacoes.js', '/js/mapa.js', '/js/ocorrencias.js',
+  '/js/instalacao.js', '/js/offline.js', '/js/borrar.js', '/js/exportar.js', '/js/historico.js', '/js/telas/solicitacoes.js', '/js/mapa.js', '/js/ocorrencias.js', '/js/orgaos.js', '/js/posicao.js',
   '/js/telas/inicio.js', '/js/telas/captura.js', '/js/telas/revisao.js', '/js/telas/documento.js',
   '/icones/icone.svg', '/icones/icone-192.png', '/icones/rua.svg',
 ];
@@ -17,7 +17,7 @@ const GRANDE = /^\/(modelos|vendor|dados|fontes)\//;
 self.addEventListener('install', (e) => {
   e.waitUntil(Promise.all([
     caches.open(APP).then((c) => c.addAll(CASCA)),
-    caches.open(PESADOS).then((c) => c.addAll(FONTES)),
+    caches.open(PESADOS).then((c) => c.addAll([...FONTES, '/dados/rodovias.json'])),
   ]).then(() => self.skipWaiting()));
 });
 

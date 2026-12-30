@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { MAX_FOTOS, consultarCep, digitos, duplasDeRuas, formatarCep, porRua, textoDemanda, vaiNoDocumento, type Grupo } from '../dados';
 import { guardarSolicitacao } from '../historico';
+import { IDS, ORGAOS, orgaoDe, type Orgao } from '../orgaos';
 import { gerarDocumento, lembrados, lembrar, semRostos, type Conteudo, type Documento, type Solicitante } from '../documento';
 import { Botao, Caixa, Campo, Cor, Folha, Opcoes, Topo, estilos } from '../ui';
 
@@ -39,15 +40,21 @@ function cpfValido(c: string) {
 const marcados = (grupos: Grupo[]) =>
   [...grupos].sort((a, b) => a.bairro.localeCompare(b.bairro)).flatMap((g) => g.itens.filter(vaiNoDocumento));
 
-/** Um documento com tudo, ou vários com até 2 ruas próximas cada. O mapeamento não tem limite de 10 fotos. */
+/** Um documento por órgão, com tudo dele ou dividido em até 2 ruas próximas. O mapeamento não tem limite de 10 fotos. */
 function emDocumentos(grupos: Grupo[], separados: boolean) {
-  const itens = marcados(grupos);
-  // mesma rua junta, no texto e nas fotos
-  if (!separados) return [{ titulo: 'Solicitação', itens: porRua(itens).flat() }];
-  return duplasDeRuas(itens).map((ruas, i) => ({
-    titulo: `${i + 1}. ${ruas.map((r) => r[0].rua || 'Sem rua identificada').join(' e ')}`,
-    itens: ruas.flat(),
-  }));
+  const todos = marcados(grupos);
+  const porOrgao = IDS.map((orgao) => [orgao, todos.filter((r) => orgaoDe(r) === orgao)] as const).filter(([, i]) => i.length);
+  const partes = porOrgao.flatMap(([orgao, itens]) => {
+    // mesma rua junta, no texto e nas fotos
+    const docs = separados
+      ? duplasDeRuas(itens).map((ruas) => ({ ruas: ruas.map((r) => r[0].rua || 'Sem rua identificada').join(' e '), itens: ruas.flat() }))
+      : [{ ruas: '', itens: porRua(itens).flat() }];
+    return docs.map((d) => ({
+      orgao, itens: d.itens,
+      nome: [porOrgao.length > 1 && ORGAOS[orgao].curto, docs.length > 1 && d.ruas].filter(Boolean).join(': '),
+    }));
+  });
+  return partes.map((p, i) => ({ orgao: p.orgao, itens: p.itens, titulo: partes.length > 1 ? `${i + 1}. ${p.nome}` : 'Solicitação' }));
 }
 
 /** `grupos` vazio é o preenchimento sem mapear: texto e fotos da galeria. */
@@ -75,6 +82,7 @@ export function Formulario({ grupos, aberturaInicial, voltar, pronto }: {
   rascunho = quem;
   const [modo, setModo] = useState<'unico' | 'separados'>('unico');
   const variasRuas = !!grupos && porRua(marcados(grupos)).length > 2;
+  const orgaos = grupos ? [...new Set(marcados(grupos).map(orgaoDe))] : [];
 
   const mudar = (campo: keyof Solicitante, valor: string) => {
     setQuem((q) => ({ ...q, [campo]: valor }));
@@ -135,16 +143,18 @@ export function Formulario({ grupos, aberturaInicial, voltar, pronto }: {
     try {
       lembrar(lembrarDados ? quem : null);
       const dados = { ...quem, regiao: quem.solicitante === 'conselheiro' ? quem.regiao : '' };
-      const partes: { titulo: string; conteudo: Conteudo }[] = manual
-        ? [{ titulo: 'Solicitação', conteudo: { fotos, demanda } }]
-        : emDocumentos(grupos, modo === 'separados').map((p) => ({ titulo: p.titulo, conteudo: { itens: p.itens } }));
+      const partes: { titulo: string; orgao: Orgao; conteudo: Conteudo }[] = manual
+        ? [{ titulo: 'Solicitação', orgao: 'mun', conteudo: { fotos, demanda } }]
+        : emDocumentos(grupos, modo === 'separados').map((p) => ({ titulo: p.titulo, orgao: p.orgao, conteudo: { itens: p.itens } }));
       const prontos: Documento[] = [];
       for (const [i, p] of partes.entries()) {
         setSituacao(partes.length > 1 ? `Gerando ${i + 1} de ${partes.length}…` : 'Gerando documento…');
-        prontos.push(await gerarDocumento(p.titulo, p.conteudo, dados, { abertura, protocolo, print }));
+        // o protocolo e o print são do app da prefeitura
+        const daPrefeitura = p.orgao === 'mun' ? { protocolo, print } : { protocolo: '', print: null };
+        prontos.push(await gerarDocumento(p.titulo, p.conteudo, dados, { abertura, ...daPrefeitura }, p.orgao));
         const itens = 'itens' in p.conteudo ? p.conteudo.itens : [];
         guardarSolicitacao({
-          id: `${Date.now()}-${i}`, quando: Date.now(), protocolo: protocolo.trim(),
+          id: `${Date.now()}-${i}`, quando: Date.now(), orgao: p.orgao, protocolo: daPrefeitura.protocolo.trim(),
           ruas: porRua(itens).map((r) => r[0].rua || 'Sem rua identificada'), registros: itens.map((r) => r.id), total: itens.length,
         });
       }
@@ -218,13 +228,18 @@ export function Formulario({ grupos, aberturaInicial, voltar, pronto }: {
             <Campo rotulo="Texto de abertura" value={abertura} erro={erros.abertura} maxLength={1000} multiline
               ajuda="A lista dos problemas, com os endereços, entra logo abaixo." onChangeText={setAbertura} />
           )}
+          {orgaos.length > 1 && (
+            <Text style={[estilos.normal, { backgroundColor: Cor.ceu, padding: 12, borderRadius: 14 }]}>
+              Sai um documento para cada órgão: {orgaos.map((o) => ORGAOS[o].curto).join(', ')}.
+            </Text>
+          )}
           {variasRuas && (
             <View style={{ gap: 6 }}>
               <Text style={estilos.forte}>Documentos</Text>
               <Opcoes opcoes={[['unico', 'Um só'], ['separados', 'Separados']]} valor={modo} aoEscolher={setModo} />
               <Text style={estilos.suave}>
-                {modo === 'unico' ? 'Todas as ruas no mesmo documento.'
-                  : `${duplasDeRuas(marcados(grupos!)).length} documentos, com até 2 ruas próximas em cada.`}
+                {modo === 'separados' ? `${emDocumentos(grupos!, true).length} documentos, com até 2 ruas próximas em cada.`
+                  : orgaos.length > 1 ? 'Todas as ruas de cada órgão no mesmo documento.' : 'Todas as ruas no mesmo documento.'}
               </Text>
             </View>
           )}

@@ -3,10 +3,11 @@ import { TIPOS, data, digitos, el, formatarCep, plural } from '/js/util.js';
 import { avisar, botao, folha, icone, ir, voltar } from '/js/ui.js';
 import { apagarOcorrencia, apagarSessao, listarSessoes, listarTodasOcorrencias, salvarOcorrencia } from '/js/banco.js';
 import { acentuar, buscarEndereco } from '/js/enderecos.js';
-import { SEM_BAIRRO, agrupar, bairroDe, diaDe, marcarAnteriores, resolver, textoDia, textoGravidade, juntar, tudo, unir } from '/js/ocorrencias.js';
+import { SEM_BAIRRO, agrupar, bairroDe, diaDe, marcarAnteriores, mesmoLado, resolver, textoDia, textoGravidade, juntar, tudo, unir } from '/js/ocorrencias.js';
 import { criarMapa } from '/js/mapa.js';
 import { borrarArea } from '/js/borrar.js';
 import { exportarZip } from '/js/exportar.js';
+import { ORGAOS, carregarRodovias, orgaoDe, rodoviaEm, sugerido } from '/js/orgaos.js';
 import { pedido } from '/js/telas/documento.js';
 
 const doDia = async (dia) => marcarAnteriores(unir(await listarTodasOcorrencias())).filter((o) => diaDe(o.t) === dia);
@@ -16,8 +17,15 @@ const jaMapeados = (itens) => {
 };
 const comLocal = (o) => o.lat !== null;
 const vaiNoDocumento = (o) => o.incluir && !o.resolvido;
+/** Cada órgão recebe o seu documento. */
+const textoGerar = (itens) => {
+  const orgaos = new Set(itens.map(orgaoDe)).size, fotos = plural(itens.flatMap(tudo).length, 'foto', 'fotos');
+  return orgaos > 1 ? `Gerar ${orgaos} documentos com ${fotos}` : `Gerar documento com ${fotos}`;
+};
+const seloOrgao = (id) => el('span', { class: `orgao ${id}` }, ORGAOS[id].selo);
 
 export async function resumo(raiz, dia) {
+  await carregarRodovias();
   const lista = await doDia(dia);
   if (!lista.length) { ir('#/'); return undefined; }
   const grupos = agrupar(lista, bairroDe);
@@ -35,9 +43,9 @@ export async function resumo(raiz, dia) {
     },
   });
   const atualizar = () => {
-    const n = [...escolhidos].reduce((s, b) => s + grupos.get(b).filter(vaiNoDocumento).flatMap(tudo).length, 0);
-    gerar.textContent = n ? `Gerar documento com ${plural(n, 'foto', 'fotos')}` : 'Escolha um bairro';
-    gerar.disabled = !n;
+    const itens = [...escolhidos].flatMap((b) => grupos.get(b).filter(vaiNoDocumento));
+    gerar.textContent = itens.length ? textoGerar(itens) : 'Escolha um bairro';
+    gerar.disabled = !itens.length;
   };
 
   const cartoes = [...grupos].map(([bairro, itens]) => {
@@ -90,6 +98,8 @@ export async function resumo(raiz, dia) {
 }
 
 export async function revisao(raiz, dia, bairro) {
+  await carregarRodovias();
+  let filtro = null; // só mostra os problemas de um órgão
   // a lista desta tela fica fixa, mesmo que um arraste leve o ponto para outro bairro
   let todas = unir(await listarTodasOcorrencias());
   // ids escolhidos para virar um problema só, na ordem do toque; null fora desse modo
@@ -101,6 +111,7 @@ export async function revisao(raiz, dia, bairro) {
   let miniaturas = [], desfazerMapa = () => {};
 
   const titulo = el('h1', { class: 'titulo' });
+  const filtros = el('div', { class: 'filtros', role: 'group', 'aria-label': 'Mostrar por órgão', hidden: true });
   const subtitulo = el('p', { class: 'suave' });
   const cartoes = el('div', { style: 'display:flex;flex-direction:column;gap:12px' });
   const gerar = botao('', {
@@ -111,9 +122,9 @@ export async function revisao(raiz, dia, bairro) {
     },
   });
   const atualizarBotao = () => {
-    const n = lista.filter(vaiNoDocumento).flatMap(tudo).length;
-    gerar.textContent = n ? `Gerar documento com ${plural(n, 'foto', 'fotos')}` : 'Marque um problema';
-    gerar.disabled = !n;
+    const itens = lista.filter(vaiNoDocumento);
+    gerar.textContent = itens.length ? textoGerar(itens) : 'Marque um problema';
+    gerar.disabled = !itens.length;
   };
 
   const barra = el('div', { class: 'fim', style: 'position:sticky;bottom:0;background:var(--fundo, #fff)' });
@@ -150,6 +161,23 @@ export async function revisao(raiz, dia, bairro) {
     desenhar();
   }
 
+  /** A rua divide dois bairros e o GPS não deu certeza do lado: a pessoa escolhe. */
+  const divisa = (o) => {
+    const { outro, ...e } = o.endereco;
+    const escolher = async (endereco) => {
+      const vizinhos = mesmoLado(todas, o, endereco.bairro);
+      o.endereco = endereco;
+      for (const v of [o, ...vizinhos]) await salvarOcorrencia(v);
+      if (vizinhos.length) avisar(`${endereco.bairro} também em ${plural(vizinhos.length, 'outro problema', 'outros problemas')} deste trecho da rua.`);
+      desenhar();
+    };
+    return el('div', { class: 'divisa' },
+      el('p', {}, 'O GPS não deu certeza do lado da rua. Qual é o bairro?'),
+      el('div', {},
+        el('button', { type: 'button', 'aria-label': `O bairro é ${e.bairro}`, onclick: () => escolher(e) }, e.bairro),
+        el('button', { type: 'button', 'aria-label': `O bairro é ${outro.bairro}`, onclick: () => escolher({ ...e, ...outro }) }, outro.bairro)));
+  };
+
   const numeroRua = (o) => o.endereco?.numero ? `Próximo ao nº ${o.endereco.numero}` : 'Sem número';
 
   function desenhar() {
@@ -173,8 +201,16 @@ export async function revisao(raiz, dia, bairro) {
     subtitulo.textContent = ruas.size === 1 && primeiro?.rua
       ? `${primeiro.bairro || SEM_BAIRRO}, CEP ${formatarCep(primeiro.cep)}. Desmarque o que não for problema.`
       : 'Desmarque o que não for problema.';
-    cartoes.replaceChildren(...lista.flatMap((o, i) => [
-      separar && (i === 0 || parte(o) !== parte(lista[i - 1])) ? secao(parte(o)) : null,
+    const contagem = Object.keys(ORGAOS).map((id) => [id, lista.filter((o) => orgaoDe(o) === id).length]).filter(([, n]) => n);
+    if (juntando || !contagem.some(([id]) => id === filtro)) filtro = null;
+    const chip = (id, texto) => el('button', {
+      type: 'button', 'aria-pressed': String(filtro === id), onclick: () => { filtro = id; desenhar(); },
+    }, texto);
+    filtros.hidden = contagem.length < 2 || !!juntando;
+    filtros.replaceChildren(chip(null, `Todos · ${lista.length}`), ...contagem.map(([id, n]) => chip(id, `${ORGAOS[id].curto} · ${n}`)));
+    const visiveis = lista.map((o, i) => [o, i]).filter(([o]) => !filtro || orgaoDe(o) === filtro);
+    cartoes.replaceChildren(...visiveis.flatMap(([o, i], k) => [
+      separar && (k === 0 || parte(o) !== parte(visiveis[k - 1][0])) ? secao(parte(o)) : null,
       el('div', { class: 'cartao ocorrencia' },
       el('img', { src: miniaturas[i], alt: `Foto de ${TIPOS[o.tipo].nome}`, onclick: () => (juntando ? escolher(o.id) : ampliar(o)) }),
       el('div', { class: 'meio' },
@@ -182,6 +218,8 @@ export async function revisao(raiz, dia, bairro) {
         el('p', {}, ruas.size > 1 && o.endereco ? `${o.endereco.rua}, ${numeroRua(o).toLowerCase()}` : o.endereco ? numeroRua(o) : 'Sem endereço: toque em Corrigir'),
         TIPOS[o.tipo].experimental && o.origem === 'ia'
           ? el('p', { class: 'pequeno suave' }, 'Detecção experimental. Se não for problema, desmarque.') : null,
+        o.endereco?.outro && !juntando ? divisa(o) : null,
+        seloOrgao(orgaoDe(o)),
         textoGravidade(o) ? el('p', { class: 'urgencia' }, textoGravidade(o)) : null,
         o.resolvido ? el('p', { class: 'pequeno suave' }, `Resolvido em ${data(o.resolvido)}. Fica fora do documento.`)
           : o.antes ? el('p', { class: 'pequeno suave' }, `Já mapeado em ${data(o.antes)}.`) : null,
@@ -252,6 +290,14 @@ export async function revisao(raiz, dia, bairro) {
       Object.entries(TIPOS).map(([k, v]) => el('option', { value: k }, v.nome)));
     tipo.value = o.tipo;
 
+    const indicado = sugerido(o), rodovia = rodoviaEm(o.lat, o.lon);
+    const destino = el('fieldset', { class: 'destino' }, el('legend', {}, 'Para quem vai'),
+      Object.entries(ORGAOS).map(([id, org]) => el('label', {},
+        el('input', { type: 'radio', name: 'orgao', value: id, checked: orgaoDe(o) === id }),
+        el('span', { class: 'duas' }, el('b', {}, org.curto), el('span', {}, org.detalhe)),
+        rodovia && id === indicado ? el('em', {}, 'Sugerido') : null)),
+      rodovia ? el('p', { class: 'nota' }, `O GPS indica que o ponto está na ${rodovia.r}. Perto de marginal ou viaduto, confira antes de enviar.`) : null);
+
     const form = el('form', {},
       el('h2', {}, 'Corrigir'),
       el('div', { class: 'campo' }, el('label', { for: 'c-tipo' }, 'Tipo de problema'), tipo),
@@ -261,6 +307,7 @@ export async function revisao(raiz, dia, bairro) {
         campo('cep', 'CEP', formatarCep(e.cep), { inputMode: 'numeric', maxLength: 9 })),
       campo('bairro', 'Bairro', e.bairro, { maxLength: 100 }),
       campo('obs', 'Observação (opcional)', o.obs, { maxLength: 120 }),
+      destino,
       el('label', { class: 'marcar-linha' }, el('input', { type: 'checkbox', name: 'urgente', checked: !!o.urgente }), 'É urgente'),
       el('label', { class: 'marcar-linha' }, el('input', { type: 'checkbox', name: 'escola', checked: !!o.escola }), 'Perto de escola ou hospital'),
       comLocal(o) ? el('a', { class: 'botao texto', target: '_blank', rel: 'noopener', href: `https://www.google.com/maps/search/?api=1&query=${o.lat},${o.lon}` }, 'Ver no Google Maps') : null,
@@ -291,6 +338,8 @@ export async function revisao(raiz, dia, bairro) {
       if (v.tipo !== o.tipo && o.origem === 'ia' && !o.tipoIA) o.tipoIA = o.tipo;
       o.tipo = v.tipo;
       o.obs = v.obs.trim();
+      // só guarda a escolha quando ela contraria o GPS
+      o.orgao = v.orgao === indicado ? '' : v.orgao;
       o.urgente = !!v.urgente;
       o.escola = !!v.escola;
       const endereco = { rua: v.rua.trim(), numero: digitos(v.numero), bairro: v.bairro.trim(), cep: digitos(v.cep), cidade: e.cidade || 'João Pessoa', uf: e.uf || 'PB' };
@@ -302,7 +351,7 @@ export async function revisao(raiz, dia, bairro) {
   }
 
   raiz.append(voltar(`#/resumo/${dia}`, 'flutua'), mapa,
-    el('div', { class: 'corpo folha-conteudo' }, titulo, subtitulo, cartoes, el('div', { class: 'fim' }, gerar), barra));
+    el('div', { class: 'corpo folha-conteudo' }, titulo, subtitulo, filtros, cartoes, el('div', { class: 'fim' }, gerar), barra));
   desenhar();
   desenharMapa();
   return () => { desfazerMapa(); miniaturas.forEach(URL.revokeObjectURL); };

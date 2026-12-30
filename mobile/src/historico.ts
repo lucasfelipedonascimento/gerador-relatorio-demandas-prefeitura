@@ -8,6 +8,7 @@ export type Solicitacao = {
   ruas: string[];
   registros: string[]; // ids; vazio quando foi preenchida sem mapear
   total: number;
+  orgao?: string; // as antigas não têm: eram da prefeitura
 };
 
 const arquivo = () => new File(Paths.document, 'solicitacoes.json');

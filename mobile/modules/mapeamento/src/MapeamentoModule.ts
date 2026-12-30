@@ -28,6 +28,13 @@ export type Registro = {
   numero: number;
   bairro: string;
   cep: string;
+  /**
+   * A rua é divisa entre dois bairros e o GPS não deu certeza do lado: o bairro da calçada da frente,
+   * com CEP e número de lá. Vazio quando não há dúvida.
+   */
+  outroBairro: string;
+  outroCep: string;
+  outroNumero: number;
   manual: boolean;
   obs: string;
   incluir: boolean;
@@ -41,11 +48,13 @@ export type Registro = {
   resolvido: number;
   /** Id do registro principal, quando é mais uma foto do mesmo problema. */
   junto: string;
+  /** Destino escolhido na revisão ('dnit', 'der' ou 'mun'); vazio = o sugerido pelo GPS. */
+  orgao: string;
   /** As outras fotos do problema; montada na tela. */
   mais?: Registro[];
 };
 
-export type Correcao = Partial<Pick<Registro, 'tipo' | 'obs' | 'incluir' | 'urgente' | 'escola' | 'resolvido' | 'junto' | 'lat' | 'lon' | 'rua' | 'numero' | 'bairro' | 'cep'>>;
+export type Correcao = Partial<Pick<Registro, 'tipo' | 'obs' | 'incluir' | 'urgente' | 'escola' | 'resolvido' | 'junto' | 'orgao' | 'lat' | 'lon' | 'rua' | 'numero' | 'bairro' | 'cep' | 'outroBairro'>>;
 
 declare class MapeamentoModule extends NativeModule {
   podeSobrepor(): boolean;
@@ -64,7 +73,7 @@ declare class MapeamentoModule extends NativeModule {
   percurso(dia: string): Promise<[number, number][][]>;
   /** Zip com as fotos do dia e as correções; devolve o endereço do arquivo. */
   exportar(dia: string): Promise<string>;
-  enderecoEm(lat: number, lon: number): Promise<{ rua: string; numero: number; bairro: string; cep: string } | null>;
+  enderecoEm(lat: number, lon: number): Promise<{ rua: string; numero: number; bairro: string; cep: string; outroBairro: string } | null>;
 }
 
 export default requireNativeModule<MapeamentoModule>('Mapeamento');

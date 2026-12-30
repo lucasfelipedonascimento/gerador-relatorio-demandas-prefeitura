@@ -1,4 +1,5 @@
 import { metros } from '/js/util.js';
+import { chaveBairro } from '/js/enderecos.js';
 
 /** Agrupa os problemas registrados por dia e por bairro. */
 export const SEM_BAIRRO = 'Sem bairro';
@@ -52,6 +53,32 @@ export const textoGravidade = (o) =>
 
 const mesmoLocal = (a, b) => a.tipo === b.tipo && a.lat !== null && b.lat !== null
   && metros(a.lat, a.lon, b.lat, b.lon) < RAIO_MESMO_LOCAL;
+
+const RAIO_MESMO_LADO = 200; // m: trecho da rua em que o lado escolhido vale para os vizinhos
+const MESMO_TRAJETO = 60 * 60 * 1000; // ms: só os mapeados na mesma passada pela rua
+
+/** Os dois bairros em dúvida, na mesma ordem para qualquer um dos lados. */
+const parDe = (e) => [e.bairro, e.outro.bairro].map(chaveBairro).sort().join('|');
+
+/**
+ * Na rua de divisa, quem confirmou o bairro de um problema estava daquele lado: a escolha vale para os
+ * outros problemas ainda em dúvida entre os mesmos dois bairros, no mesmo trecho e no mesmo trajeto.
+ * Chame antes de mudar o endereço de `alvo`. Muda o endereço dos vizinhos e devolve os que mudaram.
+ */
+export function mesmoLado(todas, alvo, bairro) {
+  const e = alvo.endereco;
+  if (!e?.outro || alvo.lat == null) return [];
+  const par = parDe(e), lado = chaveBairro(bairro);
+  const vizinhos = todas.filter((o) => o !== alvo && o.endereco?.outro && o.lat != null
+    && o.endereco.rua === e.rua && parDe(o.endereco) === par
+    && Math.abs(o.t - alvo.t) <= MESMO_TRAJETO && metros(o.lat, o.lon, alvo.lat, alvo.lon) <= RAIO_MESMO_LADO);
+  for (const o of vizinhos) {
+    const { outro, ...resto } = o.endereco;
+    // com a grafia escolhida, para não separar "Mucumagro" de "Mucu Magro" no documento
+    o.endereco = { ...(chaveBairro(resto.bairro) === lado ? resto : { ...resto, ...outro }), bairro };
+  }
+  return vizinhos;
+}
 
 /**
  * Marca (ou reabre, com `quando` nulo) o registro e os outros do mesmo problema.

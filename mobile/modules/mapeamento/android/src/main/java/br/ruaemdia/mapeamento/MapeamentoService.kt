@@ -190,6 +190,7 @@ class MapeamentoService : LifecycleService(), LocationListener {
         }
         flutuante = Flutuante(this).also { it.mostrar() }
         principal.post(relogio)
+        Gps.limpar()
         ligarGps()
         ligarCamera()
     }
@@ -220,6 +221,7 @@ class MapeamentoService : LifecycleService(), LocationListener {
             trecho = System.currentTimeMillis()
             analise.execute { historico.clear() }
             trava?.acquire(6 * 60 * 60 * 1000L)
+            Gps.limpar() // o caminho de antes da pausa pode ser em outro lugar
             ligarGps()
             ligarCamera()
         }
@@ -236,8 +238,10 @@ class MapeamentoService : LifecycleService(), LocationListener {
 
     override fun onLocationChanged(location: Location) {
         Estado.posicao = location
+        Gps.guardar(location)
         analise.execute {
-            Estado.endereco = enderecos?.buscar(location.latitude, location.longitude)
+            val onde = Gps.onde(location.elapsedRealtimeNanos)
+            Estado.endereco = onde?.let { enderecos?.buscar(it.lat, it.lon, it.precisao) }
             if (Estado.gpsBom() && !Estado.pausado) {
                 Percursos.adicionar(this, trecho, location.latitude, location.longitude, PASSO_PERCURSO)
             }
@@ -313,7 +317,7 @@ class MapeamentoService : LifecycleService(), LocationListener {
             if (!Estado.iaPronta) return
             if (agora - inicioAnalise < INTERVALO || !analisando.compareAndSet(false, true)) return
             inicioAnalise = agora
-            val pos = Estado.posicao.takeIf { Estado.gpsBom() } // onde a foto foi tirada
+            val pos = onde() // onde a foto foi tirada
             analise.execute { analisar(quadro, pos) }
         } catch (e: Exception) {
             analisando.set(false)
@@ -321,7 +325,7 @@ class MapeamentoService : LifecycleService(), LocationListener {
         }
     }
 
-    private fun analisar(quadro: Bitmap, pos: Location?) {
+    private fun analisar(quadro: Bitmap, pos: Onde?) {
         try {
             val modelo = ia ?: return
             val inicio = SystemClock.elapsedRealtime()
@@ -355,7 +359,7 @@ class MapeamentoService : LifecycleService(), LocationListener {
     }
 
     // ---------- registro (mesmas regras do PWA) ----------
-    private fun aplicarRegras(achados: List<Achado>, quadro: Bitmap, pos: Location?) {
+    private fun aplicarRegras(achados: List<Achado>, quadro: Bitmap, pos: Onde?) {
         if (pos == null) return
         for (a in achados) {
             if (a.conf < CONF_DIRETA && historico.count { a.tipo in it } < 2) continue
@@ -418,17 +422,20 @@ class MapeamentoService : LifecycleService(), LocationListener {
         return copia
     }
 
-    private fun perto(r: Registro, pos: Location, raio: Double): Boolean {
+    private fun perto(r: Registro, pos: Onde, raio: Double): Boolean {
         val lat = r.lat ?: return false
         val lon = r.lon ?: return false
-        return metros(lat, lon, pos.latitude, pos.longitude) < raio
+        return metros(lat, lon, pos.lat, pos.lon) < raio
     }
+
+    /** A média das últimas leituras, quando o GPS está bom. */
+    private fun onde(): Onde? = if (Estado.gpsBom()) Gps.onde(SystemClock.elapsedRealtimeNanos()) else null
 
     private fun lados(c: RectF) = listOf(c.left, c.top, c.width(), c.height())
 
-    private fun criar(tipo: String, conf: Float, origem: String, pos: Location?, caixa: RectF? = null) = Registro(
+    private fun criar(tipo: String, conf: Float, origem: String, pos: Onde?, caixa: RectF? = null) = Registro(
         UUID.randomUUID().toString(), tipo, conf, System.currentTimeMillis(),
-        pos?.latitude, pos?.longitude, pos?.let { enderecos?.buscar(it.latitude, it.longitude) }, origem,
+        pos?.lat, pos?.lon, pos?.let { enderecos?.buscar(it.lat, it.lon, it.precisao) }, origem,
         tipoIA = tipo.takeIf { origem == "ia" }, caixa = caixa?.let(::lados),
     )
 
@@ -459,7 +466,7 @@ class MapeamentoService : LifecycleService(), LocationListener {
     // ---------- comandos do botão flutuante ----------
     fun marcar(tipo: String, quadro: Bitmap) {
         vibrar() // na hora do toque: quem está andando não precisa esperar olhando a tela
-        val pos = Estado.posicao.takeIf { Estado.gpsBom() }
+        val pos = onde()
         gravacao.execute {
             try {
                 gravar(criar(tipo, 1f, "manual", pos), quadro)

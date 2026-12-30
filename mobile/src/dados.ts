@@ -1,4 +1,4 @@
-import Mapeamento, { type Registro } from '../modules/mapeamento';
+import Mapeamento, { type Correcao, type Registro } from '../modules/mapeamento';
 
 // Mesmas regras e textos do PWA (public/js).
 
@@ -97,6 +97,33 @@ export const vaiNoDocumento = (r: Registro) => r.incluir && !r.resolvido;
 
 const mesmoLocal = (a: Registro, b: Registro) => a.tipo === b.tipo && a.lat !== null && a.lon !== null
   && b.lat !== null && b.lon !== null && metros(a.lat, a.lon, b.lat, b.lon) < RAIO_MESMO_LOCAL;
+
+const RAIO_MESMO_LADO = 200; // m: trecho da rua em que o lado escolhido vale para os vizinhos
+const MESMO_TRAJETO = 60 * 60 * 1000; // ms: só os mapeados na mesma passada pela rua
+
+/** A base tem o mesmo bairro escrito de dois jeitos ("Mucumagro" e "Mucu Magro"). */
+const chaveBairro = (b: string) => semAcento(b).replace(/[^a-z0-9]/g, '');
+/** Os dois bairros em dúvida, na mesma ordem para qualquer um dos lados. */
+const parDe = (r: Registro) => [r.bairro, r.outroBairro].map(chaveBairro).sort().join('|');
+
+/** Correção que fixa o bairro de um registro em dúvida: o dele ou o da calçada da frente. */
+// com a grafia escolhida, para não separar "Mucumagro" de "Mucu Magro" no documento
+export const ladoEscolhido = (r: Registro, bairro: string): Correcao => chaveBairro(r.bairro) === chaveBairro(bairro)
+  ? { bairro, outroBairro: '' }
+  : { bairro, cep: r.outroCep, numero: r.outroNumero, outroBairro: '' };
+
+/**
+ * Na rua de divisa, quem confirmou o bairro de um problema estava daquele lado: a escolha vale também
+ * para os outros ainda em dúvida entre os mesmos dois bairros, no mesmo trecho e no mesmo trajeto.
+ * Devolve quantos vizinhos mudaram.
+ */
+export async function escolherLado(todos: Registro[], alvo: Registro, bairro: string) {
+  const vizinhos = alvo.lat === null || alvo.lon === null ? [] : todos.filter((r) => r.id !== alvo.id && !!r.outroBairro
+    && r.lat !== null && r.lon !== null && r.rua === alvo.rua && parDe(r) === parDe(alvo)
+    && Math.abs(r.quando - alvo.quando) <= MESMO_TRAJETO && metros(r.lat, r.lon, alvo.lat!, alvo.lon!) <= RAIO_MESMO_LADO);
+  for (const r of [alvo, ...vizinhos]) await Mapeamento.atualizarRegistro(r.id, ladoEscolhido(r, bairro));
+  return vizinhos.length;
+}
 
 /** Marca (ou reabre, com `quando` zero) o registro e os outros do mesmo problema. */
 export async function resolver(todos: Registro[], alvo: Registro, quando: number) {
