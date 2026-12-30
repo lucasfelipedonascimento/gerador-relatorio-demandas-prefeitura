@@ -1,0 +1,27 @@
+/* Antes de sair, câmera simulada, revisão e acompanhamento. */
+.app-celular .dicas { display: flex; flex-direction: column; gap: 12px; }
+.app-celular .dicas li { display: flex; gap: 12px; align-items: center; }
+.app-celular .dicas svg { color: var(--azul); }
+
+.app-celular .camera { flex: 1; display: flex; flex-direction: column; background: var(--tinta); padding-top: 16px; }
+.app-celular .placa { margin: 0 16px; background: var(--azul); color: #fff; border-radius: 14px; padding: 5px; }
+.app-celular .placa > div { border: 2px solid #fff; border-radius: 10px; padding: 11px 14px 12px; }
+.app-celular .placa h1 { font-size: 26px; line-height: 1.1; }
+.app-celular .placa p { font-weight: 500; font-size: 15px; }
+.app-celular .visor { flex: 1; position: relative; display: flex; align-items: flex-end; background: var(--azul); margin-top: 16px; }
+.app-celular .visor img { width: 100%; }
+.app-celular .etiqueta { position: absolute; right: 20px; bottom: 26%; background: var(--sol); color: var(--tinta); font: 600 17px/1 'Barlow Semi', sans-serif; padding: 8px 12px; border-radius: 10px; }
+.app-celular .gaveta { background: #fff; border-radius: 26px 26px 0 0; margin-top: -20px; position: relative; padding: 18px 20px 20px; display: flex; flex-direction: column; gap: 14px; }
+.app-celular .contagem { display: flex; align-items: center; gap: 12px; line-height: 1.3; }
+.app-celular .contagem b { font: 700 46px/1 'Barlow Semi', sans-serif; color: var(--azul); }
+
+.app-celular .ocorrencia { display: flex; gap: 12px; align-items: center; padding: 10px; }
+.app-celular .ocorrencia .foto { width: 84px; height: 84px; border-radius: 12px; }
+.app-celular .meio { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 15px; }
+.app-celular .meio b { font-size: 18px; font-weight: 600; line-height: 1.25; }
+.app-celular .orgao { align-self: flex-start; font-style: normal; font-size: 13px; font-weight: 600; color: var(--azul); border: 2px solid var(--borda); border-radius: 8px; padding: 1px 8px; }
+.app-celular input[type=checkbox] { width: 25px; height: 25px; margin: 0; accent-color: var(--azul); flex-shrink: 0; }
+
+.app-celular ol.etapas { padding: 6px 16px; }
+.app-celular .etapas li { display: flex; flex-direction: column; padding: 8px 0 8px 14px; border-left: 3px solid var(--azul); margin: 6px 0; }
+.app-celular .etapas span { font-size: 14px; color: var(--suave); }

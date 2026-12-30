@@ -1,0 +1,46 @@
+/* Mapa público. Cada grupo de situação tem uma cor, usada no filtro, no pino e na lista. */
+.grupo-todas { --cor: var(--azul); }
+.grupo-aguardando { --cor: var(--telha); }
+.grupo-agendadas { --cor: #b77c00; }
+.grupo-resolvidas { --cor: var(--mata); }
+
+.bairros, .filtros { display: flex; flex-wrap: wrap; gap: 8px; }
+.bairros a { min-height: 40px; display: flex; align-items: center; padding: 0 16px; border-radius: 99px; border: 2px solid var(--borda); background: #fff; color: var(--tinta); font-weight: 600; text-decoration: none; }
+.bairros a.atual { background: var(--azul); border-color: var(--azul); color: #fff; }
+.filtro { flex: 1 1 140px; display: flex; flex-direction: column; padding: 10px 14px; border-radius: 14px; border: 2px solid transparent; border-left: 6px solid var(--cor); background: #fff; color: var(--tinta); text-decoration: none; }
+.filtro b { font: 700 28px/1.1 'Barlow Semi', sans-serif; color: var(--cor); }
+.filtro.atual { border-color: var(--cor); background: color-mix(in srgb, var(--cor) 10%, #fff); }
+
+.publico { display: grid; grid-template-columns: minmax(0, 3fr) minmax(min(300px, 100%), 2fr); gap: 16px; align-items: start; }
+.quadro-mapa { position: sticky; top: 16px; background: #fff; border-radius: 18px; padding: 10px; box-shadow: 0 6px 18px rgba(12,26,58,.08); }
+.quadro-mapa small { padding: 8px 4px 0; }
+.mapa-bairro { display: block; width: 100%; border-radius: 12px; }
+.mapa-bairro .chao { fill: #fff; }
+.mapa-bairro .quadra { fill: #e4ecf8; }
+.mapa-bairro .praca { fill: #cdebdd; }
+.mapa-bairro .avenida { stroke: #ffe3a3; stroke-width: 16; fill: none; }
+.mapa-bairro .ponto { fill: var(--cor); fill-opacity: .55; }
+.mapa-bairro .pino circle { fill: var(--cor); stroke: #fff; stroke-width: 3; }
+.mapa-bairro .pino text { fill: #fff; font: 700 15px 'Barlow Semi', sans-serif; text-anchor: middle; }
+.mapa-bairro .pino.escolhido circle { r: 21px; stroke: var(--tinta); stroke-width: 4; }
+
+.itens { display: flex; flex-direction: column; gap: 10px; margin: 10px 0 0; padding: 0; list-style: none; }
+.item { background: #fff; border-radius: 14px; border: 2px solid transparent; padding: 12px; box-shadow: 0 1px 2px rgba(12,26,58,.08); }
+.item.escolhido { border-color: var(--cor); }
+.item > a { display: flex; gap: 12px; align-items: center; color: var(--tinta); text-decoration: none; }
+.numeral { width: 32px; height: 32px; flex-shrink: 0; border-radius: 50%; background: var(--cor); color: #fff; display: flex; align-items: center; justify-content: center; font: 700 16px 'Barlow Semi', sans-serif; }
+.rodape { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+.rodape .botao { margin-left: auto; }
+
+@media (max-width: 900px) {
+  .publico { grid-template-columns: minmax(0, 1fr); }
+  .quadro-mapa { position: static; }
+}
+
+/* No celular o desenho encolhe: os pinos crescem para continuar legíveis e tocáveis. */
+@media (max-width: 600px) {
+  .mapa-bairro .pino circle { r: 27px; }
+  .mapa-bairro .pino text { font-size: 30px; transform: translateY(5px); }
+  .mapa-bairro .pino.escolhido circle { r: 34px; }
+  .mapa-bairro .ponto { r: 10px; }
+}

@@ -1,0 +1,8 @@
+/* App da equipe: o que ele tem além das peças comuns dos apps de celular. */
+.app-celular .troca { padding: 12px 14px; }
+.app-celular .parada { display: flex; flex-direction: column; gap: 10px; padding: 16px; }
+.app-celular .parada h2 { font-size: 26px; line-height: 1.1; }
+.app-celular .secao { font-size: 20px; margin-top: 8px; }
+.app-celular .marcar-linha { display: flex; align-items: center; gap: 12px; min-height: 48px; font-size: 15px; }
+.app-celular details .formulario { margin-top: 8px; }
+.app-celular .heroi.curto { padding-bottom: 40px; }

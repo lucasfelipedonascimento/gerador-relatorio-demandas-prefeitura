@@ -1,0 +1,43 @@
+/* Apps de celular: mesmas medidas e cores de public/css/app.css, presas a .app-celular. */
+.app-celular { --borda-campo: #7383ab; width: 100%; max-width: 420px; min-height: 780px; margin: 0 auto; display: flex; flex-direction: column; background: var(--fundo); border: 1px solid var(--borda); border-radius: 28px; overflow: hidden; font-size: 16px; line-height: 1.45; }
+.app-celular h1, .app-celular p, .app-celular ul, .app-celular ol { margin: 0; padding: 0; list-style: none; }
+.app-celular svg { display: block; flex-shrink: 0; }
+.app-celular .corpo { flex: 1; display: flex; flex-direction: column; gap: 14px; padding: 12px 20px 24px; }
+.app-celular .corpo.moldura { margin: 12px; padding: 18px 14px; border: 1.5px solid var(--borda-campo); border-radius: 22px; }
+.app-celular .fim { margin-top: auto; display: flex; flex-direction: column; gap: 12px; padding-top: 8px; }
+.app-celular .centro { text-align: center; }
+.app-celular .pequeno { font-size: 14px; color: var(--suave); }
+.app-celular .titulo { font-size: 30px; line-height: 1.08; }
+.app-celular .topo { display: flex; align-items: center; gap: 2px; padding: 12px 8px 0; font-weight: 600; }
+.app-celular .voltar { width: 48px; height: 48px; display: flex; align-items: center; justify-content: center; color: inherit; }
+
+.app-celular .heroi { background: var(--azul); color: #fff; }
+.app-celular .logotipo { display: flex; align-items: center; gap: 9px; padding: 20px 20px 0; font: 700 23px/1 'Barlow Semi', sans-serif; }
+.app-celular .heroi h1 { padding: 20px 20px 10px; font-size: 36px; line-height: 1.04; }
+.app-celular .heroi p { padding: 0 20px 8px; font-size: 17px; }
+.app-celular .heroi img { display: block; width: 100%; height: auto; }
+.app-celular .sobrepoe { margin-top: -30px; position: relative; padding-top: 0; }
+
+.app-celular .acao, .app-celular .botao { min-height: 58px; width: 100%; padding: 8px 18px; display: flex; align-items: center; justify-content: center; gap: 10px; border: 0; border-radius: 16px; background: var(--azul); color: #fff; font: 600 18px Barlow, sans-serif; text-decoration: none; cursor: pointer; }
+.app-celular .acao.sol { min-height: 62px; background: var(--sol); color: var(--tinta); font-size: 19px; box-shadow: 0 8px 22px rgba(12,26,58,.28); }
+.app-celular .acao.texto, .app-celular .botao.perigo { min-height: 48px; background: transparent; color: var(--azul); font-size: 16px; }
+.app-celular .botao.perigo { color: #b3261e; }
+.app-celular .bloco { background: #fff; border-radius: 18px; box-shadow: 0 1px 2px rgba(12,26,58,.08), 0 6px 18px rgba(12,26,58,.06); }
+.app-celular .nota { background: var(--claro); color: var(--tinta); border-radius: 14px; padding: 12px 14px; font-size: 15px; }
+
+.app-celular ul.linhas { padding: 6px 0; }
+.app-celular .linhas a { display: flex; align-items: center; gap: 14px; min-height: 60px; padding: 8px 14px; color: var(--tinta); text-decoration: none; }
+.app-celular .quadrado { width: 42px; height: 42px; border-radius: 13px; background: var(--claro); color: var(--azul); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.app-celular .duas { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
+.app-celular .duas b { font-weight: 600; }
+.app-celular .duas span { font-size: 14px; color: var(--suave); }
+
+.app-celular .formulario { gap: 14px; }
+.app-celular .campo { gap: 6px; min-width: 0; }
+.app-celular .campo input, .app-celular .campo select, .app-celular .campo textarea { width: 100%; min-height: 54px; padding: 12px 15px; border: 1.5px solid var(--borda-campo); border-radius: 14px; background: #fff; font: 400 17px Barlow, sans-serif; color: var(--tinta); }
+.app-celular .campo textarea { min-height: 130px; resize: vertical; }
+.app-celular .dois { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.app-celular .arquivo { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 58px; padding: 8px; border: 2px dashed var(--borda-campo); border-radius: 14px; background: #fff; color: var(--azul); font-weight: 600; cursor: pointer; }
+.app-celular .arquivo input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.app-celular .arquivo:focus-within { outline: 3px solid var(--sol); }
+.app-celular .dois input { padding: 12px 10px; }

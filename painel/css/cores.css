@@ -1,0 +1,39 @@
+/* Cores da marca no sistema da Prefeitura. */
+:root { --azul-escuro: #0b2f9e; --mata: #0a7a5a; --telha: #c9431f; --roxo: #6a35c2; --fundo: #eef3ff; }
+
+.menu { background: var(--azul-escuro); }
+.menu a:hover { background: rgba(255,255,255,.12); }
+.menu a.atual { background: var(--sol); color: var(--tinta); }
+.menu a.atual b { background: var(--tinta); color: #fff; }
+.menu hr { border-color: rgba(255,255,255,.3); }
+.marca { display: flex; align-items: center; gap: 8px; }
+.marca small, .aviso-demo { color: #dbe7ff; }
+.aviso-demo { border-color: rgba(255,255,255,.45); }
+
+main > .cabecalho { position: relative; overflow: hidden; background: var(--azul); color: #fff; border-radius: 18px; padding: 20px 24px; border-bottom: 6px solid var(--sol); }
+main > .cabecalho::before { content: ''; position: absolute; right: 24%; bottom: -92px; width: 150px; height: 150px; border-radius: 50%; background: var(--sol); opacity: .9; }
+main > .cabecalho > * { position: relative; }
+main > .cabecalho .suave { color: #dbe7ff; }
+main > .cabecalho .botao.primario { background: var(--sol); border-color: var(--sol); color: var(--tinta); }
+
+h2 { color: var(--azul-escuro); }
+.cartao { border-top: 4px solid var(--claro); }
+th { color: var(--azul-escuro); background: var(--claro); }
+
+.numero { --tom: var(--azul); background: color-mix(in srgb, var(--tom) 10%, #fff); border: 0; border-left: 6px solid var(--tom); }
+.numero strong { color: color-mix(in srgb, var(--tom) 75%, #000); }
+.tom-emAnalise { --tom: #47557a; }
+.tom-emLicitacao { --tom: var(--roxo); }
+.tom-agendada { --tom: #e09b00; }
+.tom-concluida { --tom: var(--mata); }
+.tom-naoSeraFeita { --tom: var(--telha); }
+
+.selo-emLicitacao { background: #ece2fb; color: #4b2491; }
+.selo-agendada { background: #ffecc2; color: #6b4600; }
+.selo-emExecucao { background: #cdeef0; color: #0a5a63; }
+.selo-emAnalise { background: #e6e9f2; color: #2f3a5c; }
+
+.quadro .coluna { background: var(--claro); border-radius: 14px; padding: 10px; }
+
+/* Em tela estreita o sol vai para o canto, sem passar por trás do texto. */
+@media (max-width: 600px) { main > .cabecalho::before { right: -55px; bottom: -110px; } }
