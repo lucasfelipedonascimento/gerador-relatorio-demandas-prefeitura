@@ -27,7 +27,7 @@ private const val LIMIAR_CENA = 0.6
 private const val LIMIAR_FAIXA = 0.8f // experimental: corte escolhido nas fotos de validação do treino
 // detectores de várias classes: cortes escolhidos na validação do treino, na ordem das classes do modelo
 private class Deteccao(val tipos: List<String>, val cortes: FloatArray, val soRua: Boolean)
-private val VIAS = Deteccao(listOf("buraco", "rachadura"), floatArrayOf(0.5f, 0.6f), soRua = true)
+private val VIAS = Deteccao(listOf("buraco", "rachadura"), floatArrayOf(0.5f, 0.5f), soRua = true)
 // a classe de placa do cidade.onnx não é mais usada: o corte 2 nunca é alcançado
 private val CIDADE = Deteccao(listOf("pichacao", "placa"), floatArrayOf(0.7f, 2f), soRua = false)
 // entulho pequeno e distante, visto de carro ou moto (experimental): só a classe de entulho é usada
