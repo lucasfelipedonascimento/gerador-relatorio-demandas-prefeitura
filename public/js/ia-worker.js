@@ -8,7 +8,7 @@ const LADO = 640, LADO_CENA = 224;
 const MEDIA = [0.48145466, 0.4578275, 0.40821073], DESVIO = [0.26862954, 0.26130258, 0.27577711];
 const LIMIAR_CENA = 0.6;
 // cortes escolhidos nas fotos de validação do treino, na ordem das classes de cada modelo
-const VIAS = { tipos: ['buraco', 'rachadura'], cortes: [0.5, 0.6], soRua: true };
+const VIAS = { tipos: ['buraco', 'rachadura'], cortes: [0.5, 0.5], soRua: true };
 // a classe de placa do cidade.onnx não é mais usada: o corte 2 nunca é alcançado
 const CIDADE = { tipos: ['pichacao', 'placa'], cortes: [0.7, 2], soRua: false };
 // entulho pequeno e distante, visto de carro ou moto (experimental): só a classe de entulho é usada

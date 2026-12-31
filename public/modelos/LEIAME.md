@@ -2,7 +2,7 @@
 
 | Arquivo | O que faz | Origem | Licença |
 |---|---|---|---|
-| `vias.onnx` | localiza buracos e, em caráter **experimental**, rachaduras | D-FINE nano treinado neste projeto com o RDD2022 Japão (D00, D10, D20, D40) e o [Urban-Anomaly](https://zenodo.org/records/21724346), com um ajuste usando fotos do teste de rua | modelo base Apache 2.0; fotos com licença a confirmar (ver abaixo) |
+| `vias.onnx` | localiza buracos e, em caráter **experimental**, rachaduras | D-FINE nano treinado neste projeto com o RDD2022 Japão (D00, D10, D20, D40) e o [Urban-Anomaly](https://zenodo.org/records/21724346), com ajustes usando fotos do teste de rua e três bases brasileiras: [BR-AsPavDam](https://zenodo.org/records/16291115), [BR-RoadDefects-GoPro](https://zenodo.org/records/24990106) e [UNIVALI/DNIT](https://data.mendeley.com/datasets/t576ydh9v8) | modelo base Apache 2.0; fotos com licença a confirmar (ver abaixo) |
 | `cidade.onnx` | **experimental**: pichação (a classe de placa que ele também traz não é mais usada) | D-FINE nano treinado neste projeto com o Urban-Anomaly | modelo base Apache 2.0; fotos com licença a confirmar (ver abaixo) |
 | `placa.onnx` | **experimental**: localiza placas de trânsito na foto | D-FINE nano treinado neste projeto com [BTSW](https://github.com/jean2612/Dataset-Placas-Transito), [Brazilian Traffic Signs](https://universe.roboflow.com/projetos-abip9/brazilian-traffic-signs-hnifq), [merged damaged signs](https://universe.roboflow.com/sign-detection-x0fra/merged-damaged-signs), uma base do Zenodo e fotos sem placa do RDD2022 Japão e do Urban-Anomaly | modelo base Apache 2.0; fotos: ver abaixo |
 | `placa-estado.onnx` | **experimental**: diz se a placa recortada está danificada | MobileNetV3 pequena treinada neste projeto com merged damaged signs, [Damaged Traffic Signs](https://universe.roboflow.com/matyworkspace/damaged-traffic-signs), [Multi-label Damaged Signs](https://universe.roboflow.com/graff/multi-label-damaged-signs), Urban-Anomaly, BTSW, Zenodo e Brazilian Traffic Signs | modelo base BSD 3 (torchvision); fotos: ver abaixo |
@@ -21,4 +21,7 @@
   imagem, que o autor do conjunto talvez não pudesse redistribuir;
 - o FigShare não informa a licença da versão 2022 do RDD;
 - os conjuntos do Roboflow informam CC BY 4.0 (exigem citar os autores);
+- as três bases brasileiras do `vias.onnx` informam CC BY 4.0 (exigem citar os autores): a
+  BR-RoadDefects-GoPro pede a citação do arXiv:2612.18544, e a BR-AsPavDam também diz que foi
+  liberada para uso acadêmico (confirmar com os autores);
 - a licença do BTSW e a da base do Zenodo não foram conferidas.
