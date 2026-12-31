@@ -6,7 +6,7 @@ import Mapeamento, { type Registro } from '../../modules/mapeamento';
 import { BorrarArea } from '../BorrarArea';
 import { Mapa } from '../Mapa';
 import { IDS, ORGAOS, orgaoDe, rodoviaEm, sugerido, type Orgao } from '../orgaos';
-import { TIPOS, data, plural, acentuar, digitos, formatarCep, resolver, textoGravidade, vaiNoDocumento, juntar, separar as desjuntar, tudo, escolherLado, type Grupo } from '../dados';
+import { TIPOS, data, plural, acentuar, digitos, formatarCep, resolver, textoGravidade, vaiNoDocumento, juntar, separar as desjuntar, tudo, escolherLado, nomeDe, type Grupo } from '../dados';
 import { Botao, Caixa, Campo, Cor, Folha, Opcoes, Selo, Voltar, avisar, estilos } from '../ui';
 
 /** Confere as fotos de um dia em um bairro antes de gerar o documento. */
@@ -124,10 +124,15 @@ export function Revisao({ grupo, registros, rodando, mudou, voltar, gerar }: {
                 <Image source={{ uri: r.foto }} style={{ width: 84, height: 84, borderRadius: 12, backgroundColor: Cor.ceu }} />
               </Pressable>
               <View style={estilos.duas}>
-                <Text style={[estilos.forte, { fontSize: 17 }]}>{i + 1}. {TIPOS[r.tipo].nome}</Text>
+                <Text style={[estilos.forte, { fontSize: 17 }]}>{i + 1}. {nomeDe(r)}</Text>
                 <Text style={estilos.suave}>
                   {r.rua ? `${r.rua}${r.numero ? `, próximo ao nº ${r.numero}` : ''}` : 'Sem endereço: toque em Corrigir'}
                 </Text>
+                {r.pintura === 'conferir' && !juntando && !r.resolvido && <Pintura responder={async (pintura) => {
+                  if (!livre()) return;
+                  await Mapeamento.atualizarRegistro(r.id, { pintura, incluir: pintura === 'apagada' });
+                  await mudou();
+                }} />}
                 {!!r.outroBairro && !juntando && <Divisa registro={r} escolher={async (bairro) => {
                   if (!livre()) return;
                   const n = await escolherLado(registros, r, bairro);
@@ -139,7 +144,7 @@ export function Revisao({ grupo, registros, rodando, mudou, voltar, gerar }: {
                 {r.resolvido ? <Text style={estilos.hora}>Resolvido em {data(r.resolvido)}. Fica fora do documento.</Text>
                   : !!r.antes && <Text style={estilos.hora}>Já mapeado em {data(r.antes)}.</Text>}
                 {!!r.obs && <Text style={estilos.hora}>Obs.: {r.obs}</Text>}
-                {TIPOS[r.tipo].experimental && !r.manual && (
+                {TIPOS[r.tipo].experimental && !r.manual && !r.pintura && (
                   <Text style={estilos.hora}>Detecção experimental. Se não for problema, desmarque.</Text>
                 )}
                 {!!r.mais && (
@@ -179,14 +184,17 @@ export function Revisao({ grupo, registros, rodando, mudou, voltar, gerar }: {
                 </View>}
               </View>
               {juntando && (
-                <Caixa rotulo={`Juntar ${TIPOS[r.tipo].nome}`} marcada={juntando.includes(r.id)} aoMudar={() => escolher(r.id)} />
+                <Caixa rotulo={`Juntar ${nomeDe(r)}`} marcada={juntando.includes(r.id)} aoMudar={() => escolher(r.id)} />
               )}
-              {!juntando && !r.resolvido && <Caixa
-                rotulo={`Incluir ${TIPOS[r.tipo].nome} no documento`}
+              {!juntando && !r.resolvido && r.pintura !== 'conferir' && <Caixa
+                rotulo={`Incluir ${nomeDe(r)} no documento`}
                 marcada={r.incluir}
                 aoMudar={async (v) => {
                   if (!livre()) return;
-                  await Mapeamento.atualizarRegistro(r.id, { incluir: v });
+                  await Mapeamento.atualizarRegistro(r.id, {
+                    incluir: v,
+                    ...(v && r.pintura === 'boa' ? { pintura: 'apagada' } : {}), // marcou de novo: está apagada, sim
+                  });
                   await mudou();
                 }}
               />}
@@ -254,6 +262,23 @@ function Divisa({ registro: r, escolher }: { registro: Registro; escolher: (bair
   );
 }
 
+/** A IA achou uma lombada: só vira solicitação se a pessoa disser que a pintura está apagada. */
+function Pintura({ responder }: { responder: (pintura: 'apagada' | 'boa') => void }) {
+  return (
+    <View style={{ backgroundColor: Cor.ceu, borderRadius: 12, padding: 10, gap: 8 }}>
+      <Text style={estilos.normal}>A pintura desta lombada está apagada?</Text>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+        {([['apagada', 'Sim, apagada'], ['boa', 'Não, está boa']] as const).map(([pintura, texto]) => (
+          <Pressable key={pintura} accessibilityRole="button" onPress={() => responder(pintura)}
+            style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 12, borderWidth: 2, borderColor: Cor.azul, backgroundColor: Cor.branco }}>
+            <Text style={[estilos.forte, { fontSize: 14, color: Cor.azul }]}>{texto}</Text>
+          </Pressable>
+        ))}
+      </View>
+    </View>
+  );
+}
+
 function Correcao({ registro, registros, mudou, fechar }: {
   registro: Registro;
   registros: Registro[];
@@ -275,6 +300,8 @@ function Correcao({ registro, registros, mudou, fechar }: {
   async function salvar() {
     await Mapeamento.atualizarRegistro(registro.id, {
       tipo,
+      // não era lombada: a pergunta sobre a pintura perde o sentido
+      ...(tipo !== registro.tipo && registro.pintura ? { pintura: '', incluir: registro.incluir || registro.pintura !== 'apagada' } : {}),
       rua: rua.trim(),
       numero: Number(digitos(numero)) || 0,
       cep: digitos(cep),

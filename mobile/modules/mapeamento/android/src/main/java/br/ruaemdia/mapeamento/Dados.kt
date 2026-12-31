@@ -158,6 +158,8 @@ data class Registro(
     var resolvido: Long = 0, // quando foi marcado como resolvido; 0 = em aberto
     var junto: String = "", // id do registro principal, quando é mais uma foto do mesmo problema
     var orgao: String = "", // destino escolhido na revisão; vazio = o sugerido pelo GPS
+    // lombada achada pela IA: "conferir" até a pessoa dizer, na revisão, se a pintura está "apagada" ou "boa"
+    var pintura: String = "",
 ) {
     fun foto(context: Context) = File(context.filesDir, if (versao == 0) "fotos/$id.jpg" else "fotos/$id-$versao.jpg")
 
@@ -263,6 +265,7 @@ object Registros {
         .put("tipoIA", r.tipoIA).put("caixa", r.caixa?.let { c -> JSONArray(c.map { it.toDouble() }) })
         .put("antigo", r.antigo)
         .put("urgente", r.urgente).put("escola", r.escola).put("resolvido", r.resolvido).put("junto", r.junto).put("orgao", r.orgao)
+        .put("pintura", r.pintura)
         .put("endereco", r.endereco?.let {
             JSONObject().put("rua", it.rua).put("numero", it.numero).put("bairro", it.bairro).put("cep", it.cep)
                 .apply { if (it.outroBairro.isNotEmpty()) put("outroBairro", it.outroBairro).put("outroCep", it.outroCep).put("outroNumero", it.outroNumero) }
@@ -290,6 +293,7 @@ object Registros {
         o.optLong("resolvido"),
         o.optString("junto"),
         o.optString("orgao"),
+        o.optString("pintura"),
     )
 }
 
@@ -312,7 +316,7 @@ fun exportarDia(context: Context, dia: String): File {
                     .put("tipoIA", r.tipoIA ?: JSONObject.NULL).put("tipo", r.tipo)
                     .put("confianca", r.conf.toDouble())
                     .put("caixa", r.caixa?.let { c -> JSONArray(c.map { it.toDouble() }) } ?: JSONObject.NULL)
-                    .put("incluir", r.incluir).put("obs", r.obs).put("junto", r.junto)
+                    .put("incluir", r.incluir).put("obs", r.obs).put("junto", r.junto).put("pintura", r.pintura)
                     // registros antigos da IA só têm a foto com o contorno amarelo desenhado
                     .put("contorno", r.antigo && r.origem == "ia"),
             )

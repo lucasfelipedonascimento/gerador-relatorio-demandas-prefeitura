@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Mapeamento, { type Registro } from '../../modules/mapeamento';
 import { Mapa } from '../Mapa';
 import { orgaoDe } from '../orgaos';
-import { agrupar, jaMapeados, plural, textoDia, tudo, vaiNoDocumento, type Grupo } from '../dados';
+import { aConferir, agrupar, jaMapeados, plural, textoDia, tudo, vaiNoDocumento, type Grupo } from '../dados';
 import { Botao, Caixa, Cor, Icone, Voltar, avisar, estilos } from '../ui';
 
 /** Os problemas de um dia, por bairro. */
@@ -69,7 +69,7 @@ export function Resumo({ dia, registros, rodando, mudou, voltar, abrir, gerar }:
           <Text style={estilos.titulo}>
             {plural(registros.length, 'problema', 'problemas')} em {plural(grupos.length, 'bairro', 'bairros')}
           </Text>
-          <Text style={estilos.suave}>{textoDia(dia)}{jaMapeados(registros)}. Toque para conferir as fotos.</Text>
+          <Text style={estilos.suave}>{textoDia(dia)}{jaMapeados(registros)}{aConferir(registros)}. Toque para conferir as fotos.</Text>
           {grupos.map((g) => {
             const ruas = new Set(g.itens.map((r) => r.rua)).size;
             return (
@@ -87,7 +87,7 @@ export function Resumo({ dia, registros, rodando, mudou, voltar, abrir, gerar }:
                 <Pressable accessibilityRole="button" style={[estilos.linha, { flex: 1, minHeight: 48 }]} onPress={() => abrir(g.chave)}>
                   <View style={estilos.duas}>
                     <Text style={[estilos.forte, { fontSize: 18 }]}>{g.bairro}</Text>
-                    <Text style={estilos.hora}>{plural(g.itens.length, 'problema', 'problemas')} em {plural(ruas, 'rua', 'ruas')}{jaMapeados(g.itens)}</Text>
+                    <Text style={estilos.hora}>{plural(g.itens.length, 'problema', 'problemas')} em {plural(ruas, 'rua', 'ruas')}{jaMapeados(g.itens)}{aConferir(g.itens)}</Text>
                   </View>
                   <Icone nome="seguir" tamanho={20} cor={Cor.tinta} />
                 </Pressable>

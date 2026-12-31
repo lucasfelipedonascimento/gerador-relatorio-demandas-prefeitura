@@ -2,7 +2,7 @@
  *  Arquivos do app: busca na rede e, sem rede, usa a cópia.
  *  Arquivos grandes (IA, mapa, endereços, fontes): usa a cópia primeiro.
  *  Ao trocar um arquivo grande, aumente o número em PESADOS. */
-const APP = 'rua-app-1', PESADOS = 'rua-pesados-4';
+const APP = 'rua-app-1', PESADOS = 'rua-pesados-5';
 const CASCA = [
   '/', '/index.html', '/manifest.webmanifest', '/css/app.css',
   '/js/app.js', '/js/util.js', '/js/ui.js', '/js/banco.js', '/js/enderecos.js', '/js/ia.js', '/js/ia-worker.js',

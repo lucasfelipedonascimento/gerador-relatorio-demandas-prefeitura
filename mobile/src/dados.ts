@@ -2,7 +2,7 @@ import Mapeamento, { type Correcao, type Registro } from '../modules/mapeamento'
 
 // Mesmas regras e textos do PWA (public/js).
 
-export const TIPOS: Record<string, { nome: string; curto: string; experimental?: boolean }> = {
+export const TIPOS: Record<string, { nome: string; curto: string; visto?: string; experimental?: boolean }> = {
   buraco: { nome: 'Buraco na via', curto: 'Buraco' },
   rachadura: { nome: 'Rachadura no asfalto', curto: 'Rachadura', experimental: true },
   lixo: { nome: 'Lixo acumulado', curto: 'Lixo' },
@@ -11,7 +11,7 @@ export const TIPOS: Record<string, { nome: string; curto: string; experimental?:
   bueiro: { nome: 'Bueiro aberto ou danificado', curto: 'Bueiro' },
   iluminacao: { nome: 'Iluminação pública com defeito', curto: 'Iluminação' },
   faixa: { nome: 'Faixa de pedestre apagada', curto: 'Faixa apagada', experimental: true },
-  lombada: { nome: 'Lombada com pintura apagada', curto: 'Lombada apagada' },
+  lombada: { nome: 'Lombada com pintura apagada', curto: 'Lombada apagada', visto: 'Lombada', experimental: true },
   semaforo: { nome: 'Pedido de instalação de semáforo', curto: 'Novo semáforo' },
   sinalizacao: { nome: 'Pedido de sinalização (placa, faixa ou lombada)', curto: 'Nova sinalização' },
   pichacao: { nome: 'Pichação', curto: 'Pichação', experimental: true },
@@ -22,6 +22,9 @@ export const TIPOS: Record<string, { nome: string; curto: string; experimental?:
   alagamento: { nome: 'Alagamento ou água acumulada', curto: 'Alagamento', experimental: true },
   esgoto: { nome: 'Vazamento de água ou esgoto', curto: 'Vazamento/esgoto' },
 };
+
+/** A IA acha a lombada, mas não sabe se a tinta está gasta: quem responde é a pessoa, na revisão. */
+export const nomeDe = (r: Registro) => r.pintura === 'conferir' ? 'Lombada' : r.pintura === 'boa' ? 'Lombada com pintura boa' : TIPOS[r.tipo].nome;
 
 export const MAX_FOTOS = 10;
 export const SEM_BAIRRO = 'Sem bairro';
@@ -152,6 +155,11 @@ export function marcarAnteriores(todos: Registro[]): Registro[] {
 export const jaMapeados = (itens: Registro[]) => {
   const n = itens.filter((r) => r.antes).length;
   return n ? ` · ${plural(n, 'já mapeado antes', 'já mapeados antes')}` : '';
+};
+
+export const aConferir = (itens: Registro[]) => {
+  const n = itens.filter((r) => r.pintura === 'conferir').length;
+  return n ? ` · ${plural(n, 'lombada a conferir', 'lombadas a conferir')}` : '';
 };
 
 /** Distância em metros (aproximação plana, exata o bastante dentro da cidade). */

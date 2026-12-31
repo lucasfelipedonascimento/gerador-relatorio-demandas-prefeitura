@@ -50,11 +50,13 @@ export type Registro = {
   junto: string;
   /** Destino escolhido na revisão ('dnit', 'der' ou 'mun'); vazio = o sugerido pelo GPS. */
   orgao: string;
+  /** Lombada achada pela IA: 'conferir' até a pessoa dizer se a pintura está 'apagada' ou 'boa'. */
+  pintura: string;
   /** As outras fotos do problema; montada na tela. */
   mais?: Registro[];
 };
 
-export type Correcao = Partial<Pick<Registro, 'tipo' | 'obs' | 'incluir' | 'urgente' | 'escola' | 'resolvido' | 'junto' | 'orgao' | 'lat' | 'lon' | 'rua' | 'numero' | 'bairro' | 'cep' | 'outroBairro'>>;
+export type Correcao = Partial<Pick<Registro, 'tipo' | 'obs' | 'incluir' | 'urgente' | 'escola' | 'resolvido' | 'junto' | 'orgao' | 'pintura' | 'lat' | 'lon' | 'rua' | 'numero' | 'bairro' | 'cep' | 'outroBairro'>>;
 
 declare class MapeamentoModule extends NativeModule {
   podeSobrepor(): boolean;

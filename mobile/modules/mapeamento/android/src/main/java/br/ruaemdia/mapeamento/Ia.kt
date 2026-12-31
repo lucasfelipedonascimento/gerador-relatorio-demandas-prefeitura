@@ -27,7 +27,9 @@ private const val LIMIAR_CENA = 0.6
 private const val LIMIAR_FAIXA = 0.8f // experimental: corte escolhido nas fotos de validação do treino
 // detectores de várias classes: cortes escolhidos na validação do treino, na ordem das classes do modelo
 private class Deteccao(val tipos: List<String>, val cortes: FloatArray, val soRua: Boolean)
-private val VIAS = Deteccao(listOf("buraco", "rachadura"), floatArrayOf(0.5f, 0.5f), soRua = true)
+private val VIAS = Deteccao(listOf("buraco", "rachadura"), floatArrayOf(0.53f, 0.5f), soRua = true)
+// lombada amarela e preta (experimental): acha a lombada, mas não diz se a pintura está apagada
+private val LOMBADA = Deteccao(listOf("lombada"), floatArrayOf(0.6f), soRua = true)
 // a classe de placa do cidade.onnx não é mais usada: o corte 2 nunca é alcançado
 private val CIDADE = Deteccao(listOf("pichacao", "placa"), floatArrayOf(0.7f, 2f), soRua = false)
 // entulho pequeno e distante, visto de carro ou moto (experimental): só a classe de entulho é usada
@@ -56,6 +58,7 @@ class Ia(context: Context) : AutoCloseable {
     private val placa = abrir(context, "placa.onnx")
     private val estadoPlaca = abrir(context, "placa-estado.onnx")
     private val entulho = abrir(context, "entulho.onnx")
+    private val lombada = abrir(context, "lombada.onnx")
     private val classes: List<String>
     private val frases: List<FloatArray>
     private val suave = Paint(Paint.FILTER_BITMAP_FLAG)
@@ -148,6 +151,7 @@ class Ia(context: Context) : AutoCloseable {
         // o detector de entulho só entra quando a cena não mostrou lixo nem entulho
         if (daCena.none { it.tipo == "lixo" || it.tipo == "entulho" }) entregar(detectar(entulho, imagem, ENTULHO))
         entregar(listOfNotNull(acharFaixa(imagem)))
+        entregar(detectar(lombada, imagem, LOMBADA))
         entregar(listOfNotNull(doAsfalto.find { it.tipo == "rachadura" }?.takeUnless { ehParalelepipedo(imagem) }))
         entregar(detectar(cidade, imagem, CIDADE))
         entregar(listOfNotNull(acharPlacaDanificada(imagem)))
@@ -356,6 +360,7 @@ class Ia(context: Context) : AutoCloseable {
         placa.close()
         estadoPlaca.close()
         entulho.close()
+        lombada.close()
         opcoes.close()
     }
 }

@@ -8,7 +8,9 @@ const LADO = 640, LADO_CENA = 224;
 const MEDIA = [0.48145466, 0.4578275, 0.40821073], DESVIO = [0.26862954, 0.26130258, 0.27577711];
 const LIMIAR_CENA = 0.6;
 // cortes escolhidos nas fotos de validação do treino, na ordem das classes de cada modelo
-const VIAS = { tipos: ['buraco', 'rachadura'], cortes: [0.5, 0.5], soRua: true };
+const VIAS = { tipos: ['buraco', 'rachadura'], cortes: [0.53, 0.5], soRua: true };
+// lombada amarela e preta (experimental): acha a lombada, mas não diz se a pintura está apagada
+const LOMBADA = { tipos: ['lombada'], cortes: [0.6], soRua: true };
 // a classe de placa do cidade.onnx não é mais usada: o corte 2 nunca é alcançado
 const CIDADE = { tipos: ['pichacao', 'placa'], cortes: [0.7, 2], soRua: false };
 // entulho pequeno e distante, visto de carro ou moto (experimental): só a classe de entulho é usada
@@ -17,7 +19,7 @@ const ENTULHO = { tipos: ['lixo', 'entulho', 'poda'], cortes: [2, 0.8, 2], soRua
 const LIMIAR_PLACA = 0.5, LIMIAR_DANO = 0.8, LADO_RECORTE = 224, MARGEM_PLACA = 0.15;
 const LIMIAR_FAIXA = 0.8; // experimental: corte escolhido nas fotos de validação do treino
 
-let vias, cidade, cena, frases, novos, ehEntulho, rosto, faixa, placa, estadoPlaca, entulho, placaCarro, veiculo;
+let vias, cidade, cena, frases, novos, ehEntulho, rosto, faixa, placa, estadoPlaca, entulho, placaCarro, veiculo, lombada;
 const LIMIAR_ROSTO = 0.5; // baixo de propósito: borrar um pouco a mais custa menos que mostrar um rosto
 const LIMIAR_PLACA_CARRO = 0.3;
 const LIMIAR_VEICULO = 0.15; // baixo de propósito: carro borrado ou cortado ainda conta
@@ -289,13 +291,14 @@ self.onmessage = ({ data }) => { fila = fila.then(() => atender(data)); };
 async function atender({ id, acao, imagem }) {
   try {
     if (acao === 'carregar') {
-      const lido = [0, 0, 0, 0, 0, 0, 0, 0], total = 107.3e6; // tamanho somado dos oito modelos
+      const lido = [0, 0, 0, 0, 0, 0, 0, 0, 0], total = 122.7e6; // tamanho somado dos nove modelos
       const avisar = (i) => (n) => { lido[i] = n; self.postMessage({ progresso: Math.min(1, lido.reduce((a, b) => a + b) / total) }); };
-      const [a, b, c, d, g, h, i, v, f, n, t] = await Promise.all([
+      const [a, b, c, d, g, h, i, v, l, f, n, t] = await Promise.all([
         baixar('/modelos/vias.onnx', avisar(0)), baixar('/modelos/cena.onnx', avisar(1)),
         baixar('/modelos/faixa.onnx', avisar(2)), baixar('/modelos/cidade.onnx', avisar(3)),
         baixar('/modelos/placa.onnx', avisar(4)), baixar('/modelos/placa-estado.onnx', avisar(5)),
         baixar('/modelos/entulho.onnx', avisar(6)), baixar('/modelos/veiculo.onnx', avisar(7)),
+        baixar('/modelos/lombada.onnx', avisar(8)),
         fetch('/modelos/cena.json').then((r) => r.json()),
         fetch('/modelos/cena-novos.json').then((r) => r.json()),
         fetch('/modelos/cena-entulho.json').then((r) => r.json()),
@@ -311,6 +314,7 @@ async function atender({ id, acao, imagem }) {
       estadoPlaca = await ort.InferenceSession.create(h, { executionProviders: ['wasm'] });
       entulho = await ort.InferenceSession.create(i, { executionProviders: ['wasm'] });
       veiculo = await ort.InferenceSession.create(v, { executionProviders: ['wasm'] });
+      lombada = await ort.InferenceSession.create(l, { executionProviders: ['wasm'] });
       rosto ??= await ort.InferenceSession.create('/modelos/rosto.onnx', { executionProviders: ['wasm'] });
       placaCarro ??= await ort.InferenceSession.create('/modelos/placa-carro.onnx', { executionProviders: ['wasm'] });
       self.postMessage({ id, ok: true });
@@ -328,7 +332,8 @@ async function atender({ id, acao, imagem }) {
       // o detector de entulho só entra quando a cena não mostrou lixo nem entulho
       const distante = daCena.some((a) => a.tipo === 'lixo' || a.tipo === 'entulho') ? [] : await detectar(entulho, imagem, ENTULHO);
       // a ordem importa: a tela da câmera destaca o primeiro achado
-      const achados = [buraco, ...daCena, ...distante, await acharFaixa(imagem), rachadura,
+      const achados = [buraco, ...daCena, ...distante, await acharFaixa(imagem),
+        ...await detectar(lombada, imagem, LOMBADA), rachadura,
         ...await detectar(cidade, imagem, CIDADE), await acharPlacaDanificada(imagem)].filter(Boolean);
       imagem.close();
       self.postMessage({ id, ok: { achados, ms: Math.round(performance.now() - t) } });

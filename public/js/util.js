@@ -22,7 +22,7 @@ export const TIPOS = {
   bueiro: { nome: 'Bueiro aberto ou danificado', curto: 'Bueiro', cor: '#1a5fa8' },
   iluminacao: { nome: 'Iluminação pública com defeito', curto: 'Iluminação', cor: '#7a6200' },
   faixa: { nome: 'Faixa de pedestre apagada', curto: 'Faixa apagada', cor: '#a3195b', experimental: true },
-  lombada: { nome: 'Lombada com pintura apagada', curto: 'Lombada apagada', cor: '#0f6b6b' },
+  lombada: { nome: 'Lombada com pintura apagada', curto: 'Lombada apagada', visto: 'Lombada', cor: '#0f6b6b', experimental: true },
   semaforo: { nome: 'Pedido de instalação de semáforo', curto: 'Novo semáforo', cor: '#b01e1e' },
   sinalizacao: { nome: 'Pedido de sinalização (placa, faixa ou lombada)', curto: 'Nova sinalização', cor: '#3b4cc0' },
   pichacao: { nome: 'Pichação', curto: 'Pichação', cor: '#8b1f8f', experimental: true },
@@ -34,6 +34,12 @@ export const TIPOS = {
   esgoto: { nome: 'Vazamento de água ou esgoto', curto: 'Vazamento/esgoto', cor: '#5a4a3a' },
   outro: { nome: 'Outro problema', curto: 'Outro', cor: '#4a5560' },
 };
+
+/**
+ * A IA acha a lombada, mas não sabe se a tinta está gasta: quem responde é a pessoa, na revisão.
+ * `pintura`: 'conferir' (ainda sem resposta, fica fora do documento), 'apagada' ou 'boa'.
+ */
+export const nomeDe = (o) => (o.pintura === 'conferir' ? 'Lombada' : o.pintura === 'boa' ? 'Lombada com pintura boa' : TIPOS[o.tipo].nome);
 
 export const digitos = (v) => (v || '').replace(/\D/g, '');
 export const formatarCep = (c) => digitos(c).slice(0, 8).replace(/^(\d{5})(\d)/, '$1-$2');

@@ -9,7 +9,7 @@ import { Botao, Cor, Folha, Letra, Voltar, estilos } from '../ui';
 /** Os quatro cantos amarelos em volta do problema (a câmera cobre a tela, então é cortada). */
 function Moldura({ destaque }: { destaque: NonNullable<Estado['destaque']> }) {
   const { width: L, height: A } = useWindowDimensions();
-  const nome = TIPOS[destaque.tipo]?.curto;
+  const nome = TIPOS[destaque.tipo]?.visto ?? TIPOS[destaque.tipo]?.curto;
   if (!destaque.caixa) return <Text style={[s.etiqueta, { alignSelf: 'center', top: A * 0.45 }]}>{nome}</Text>;
 
   const escala = Math.max(L / destaque.proporcao, A);

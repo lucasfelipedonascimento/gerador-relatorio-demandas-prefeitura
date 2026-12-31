@@ -1,5 +1,5 @@
 /** Resumo do dia (por bairro) e revisão das fotos, com correção no mapa. */
-import { TIPOS, data, digitos, el, formatarCep, plural } from '/js/util.js';
+import { TIPOS, data, digitos, el, formatarCep, nomeDe, plural } from '/js/util.js';
 import { avisar, botao, folha, icone, ir, voltar } from '/js/ui.js';
 import { apagarOcorrencia, apagarSessao, listarSessoes, listarTodasOcorrencias, salvarOcorrencia } from '/js/banco.js';
 import { acentuar, buscarEndereco } from '/js/enderecos.js';
@@ -14,6 +14,10 @@ const doDia = async (dia) => marcarAnteriores(unir(await listarTodasOcorrencias(
 const jaMapeados = (itens) => {
   const n = itens.filter((o) => o.antes).length;
   return n ? ` · ${plural(n, 'já mapeado antes', 'já mapeados antes')}` : '';
+};
+const aConferir = (itens) => {
+  const n = itens.filter((o) => o.pintura === 'conferir').length;
+  return n ? ` · ${plural(n, 'lombada a conferir', 'lombadas a conferir')}` : '';
 };
 const comLocal = (o) => o.lat !== null;
 const vaiNoDocumento = (o) => o.incluir && !o.resolvido;
@@ -58,7 +62,7 @@ export async function resumo(raiz, dia) {
       })),
       el('a', { href: `#/revisao/${dia}/${encodeURIComponent(bairro)}` },
         el('span', { class: 'duas' }, el('b', {}, bairro),
-          el('span', {}, `${plural(itens.length, 'problema', 'problemas')} em ${plural(ruas, 'rua', 'ruas')}${jaMapeados(itens)}`)),
+          el('span', {}, `${plural(itens.length, 'problema', 'problemas')} em ${plural(ruas, 'rua', 'ruas')}${jaMapeados(itens)}${aConferir(itens)}`)),
         icone('seguir', 20)));
   });
 
@@ -66,7 +70,7 @@ export async function resumo(raiz, dia) {
   raiz.append(voltar('#/', 'flutua'), mapa,
     el('div', { class: 'corpo folha-conteudo' },
       el('h1', { class: 'titulo' }, `${plural(lista.length, 'problema', 'problemas')} em ${plural(grupos.size, 'bairro', 'bairros')}`),
-      el('p', { class: 'suave' }, `${textoDia(dia)}${jaMapeados(lista)}. Toque para conferir as fotos.`),
+      el('p', { class: 'suave' }, `${textoDia(dia)}${jaMapeados(lista)}${aConferir(lista)}. Toque para conferir as fotos.`),
       cartoes,
       el('div', { class: 'fim' }, gerar,
         botao('Exportar fotos e correções', {
@@ -148,7 +152,7 @@ export async function revisao(raiz, dia, bairro) {
   };
   const ampliar = (o) => {
     const url = URL.createObjectURL(o.foto);
-    const d = folha(el('div', {}, el('img', { src: url, alt: `Foto de ${TIPOS[o.tipo].nome}`, style: 'width:100%' }),
+    const d = folha(el('div', {}, el('img', { src: url, alt: `Foto de ${nomeDe(o)}`, style: 'width:100%' }),
       botao('Borrar área', { onclick: () => { d.close(); borrar(o); } }, 'texto'),
       botao('Fechar', { onclick: () => d.close() }, 'claro')));
     d.addEventListener('close', () => URL.revokeObjectURL(url));
@@ -176,6 +180,20 @@ export async function revisao(raiz, dia, bairro) {
       el('div', {},
         el('button', { type: 'button', 'aria-label': `O bairro é ${e.bairro}`, onclick: () => escolher(e) }, e.bairro),
         el('button', { type: 'button', 'aria-label': `O bairro é ${outro.bairro}`, onclick: () => escolher({ ...e, ...outro }) }, outro.bairro)));
+  };
+
+  /** A IA achou uma lombada: só vira solicitação se a pessoa disser que a pintura está apagada. */
+  const pintura = (o) => {
+    const responder = async (resposta) => {
+      Object.assign(o, { pintura: resposta, incluir: resposta === 'apagada' });
+      await salvarOcorrencia(o);
+      desenhar();
+    };
+    return el('div', { class: 'divisa' },
+      el('p', {}, 'A pintura desta lombada está apagada?'),
+      el('div', {},
+        el('button', { type: 'button', onclick: () => responder('apagada') }, 'Sim, apagada'),
+        el('button', { type: 'button', onclick: () => responder('boa') }, 'Não, está boa')));
   };
 
   const numeroRua = (o) => o.endereco?.numero ? `Próximo ao nº ${o.endereco.numero}` : 'Sem número';
@@ -212,12 +230,13 @@ export async function revisao(raiz, dia, bairro) {
     cartoes.replaceChildren(...visiveis.flatMap(([o, i], k) => [
       separar && (k === 0 || parte(o) !== parte(visiveis[k - 1][0])) ? secao(parte(o)) : null,
       el('div', { class: 'cartao ocorrencia' },
-      el('img', { src: miniaturas[i], alt: `Foto de ${TIPOS[o.tipo].nome}`, onclick: () => (juntando ? escolher(o.id) : ampliar(o)) }),
+      el('img', { src: miniaturas[i], alt: `Foto de ${nomeDe(o)}`, onclick: () => (juntando ? escolher(o.id) : ampliar(o)) }),
       el('div', { class: 'meio' },
-        el('h2', {}, `${i + 1}. ${TIPOS[o.tipo].nome}`),
+        el('h2', {}, `${i + 1}. ${nomeDe(o)}`),
         el('p', {}, ruas.size > 1 && o.endereco ? `${o.endereco.rua}, ${numeroRua(o).toLowerCase()}` : o.endereco ? numeroRua(o) : 'Sem endereço: toque em Corrigir'),
-        TIPOS[o.tipo].experimental && o.origem === 'ia'
+        TIPOS[o.tipo].experimental && o.origem === 'ia' && !o.pintura
           ? el('p', { class: 'pequeno suave' }, 'Detecção experimental. Se não for problema, desmarque.') : null,
+        o.pintura === 'conferir' && !juntando && !o.resolvido ? pintura(o) : null,
         o.endereco?.outro && !juntando ? divisa(o) : null,
         seloOrgao(orgaoDe(o)),
         textoGravidade(o) ? el('p', { class: 'urgencia' }, textoGravidade(o)) : null,
@@ -225,9 +244,9 @@ export async function revisao(raiz, dia, bairro) {
           : o.antes ? el('p', { class: 'pequeno suave' }, `Já mapeado em ${data(o.antes)}.`) : null,
         o.mais ? el('p', { class: 'pequeno suave' }, `Mesmo problema em ${tudo(o).length} fotos:`) : null,
         o.mais ? el('div', { style: 'display:flex;flex-wrap:wrap;gap:8px' }, o.mais.map(miniatura)) : null,
-        juntando ? null : el('button', { type: 'button', class: 'ligacao', 'aria-label': `Corrigir ${TIPOS[o.tipo].nome}`, onclick: () => corrigir(o) }, 'Corrigir'),
+        juntando ? null : el('button', { type: 'button', class: 'ligacao', 'aria-label': `Corrigir ${nomeDe(o)}`, onclick: () => corrigir(o) }, 'Corrigir'),
         juntando ? null : el('button', {
-          type: 'button', class: 'ligacao', style: 'margin-left:8px', 'aria-label': `Borrar área da foto de ${TIPOS[o.tipo].nome}`,
+          type: 'button', class: 'ligacao', style: 'margin-left:8px', 'aria-label': `Borrar área da foto de ${nomeDe(o)}`,
           onclick: () => borrar(o),
         }, 'Borrar área'),
         juntando || lista.length < 2 ? null : el('button', {
@@ -245,10 +264,17 @@ export async function revisao(raiz, dia, bairro) {
           },
         }, 'Separar')),
       juntando ? el('label', { class: 'caixa' }, el('input', {
-        type: 'checkbox', checked: juntando.includes(o.id), 'aria-label': `Juntar ${TIPOS[o.tipo].nome}`, onchange: () => escolher(o.id),
-      })) : o.resolvido ? null : el('label', { class: 'caixa' }, el('input', {
-        type: 'checkbox', checked: o.incluir, 'aria-label': `Incluir ${TIPOS[o.tipo].nome} no documento`,
-        onchange: async (e) => { o.incluir = e.target.checked; atualizarBotao(); await salvarOcorrencia(o); },
+        type: 'checkbox', checked: juntando.includes(o.id), 'aria-label': `Juntar ${nomeDe(o)}`, onchange: () => escolher(o.id),
+      })) : o.resolvido || o.pintura === 'conferir' ? null : el('label', { class: 'caixa' }, el('input', {
+        type: 'checkbox', checked: o.incluir, 'aria-label': `Incluir ${nomeDe(o)} no documento`,
+        onchange: async (e) => {
+          o.incluir = e.target.checked;
+          const mudou = o.incluir && o.pintura === 'boa'; // marcou de novo: a pintura está apagada, sim
+          if (mudou) o.pintura = 'apagada';
+          atualizarBotao();
+          await salvarOcorrencia(o);
+          if (mudou) desenhar();
+        },
       })))]).filter(Boolean));
     atualizarBotao();
     gerar.parentElement.hidden = !!juntando;
@@ -266,7 +292,7 @@ export async function revisao(raiz, dia, bairro) {
     desfazerMapa = criarMapa(mapa, {
       percursos,
       pontos: lista.map((o, i) => ({ o, i })).filter(({ o }) => comLocal(o)).map(({ o, i }) => ({
-        lat: o.lat, lon: o.lon, rotulo: i + 1, nome: TIPOS[o.tipo].nome, aoArrastar: (lat, lon) => mover(o, lat, lon),
+        lat: o.lat, lon: o.lon, rotulo: i + 1, nome: nomeDe(o), aoArrastar: (lat, lon) => mover(o, lat, lon),
       })),
     });
   }
@@ -336,6 +362,8 @@ export async function revisao(raiz, dia, bairro) {
       const v = Object.fromEntries(new FormData(form));
       // registro antigo: guarda o que a IA tinha dito antes de trocar
       if (v.tipo !== o.tipo && o.origem === 'ia' && !o.tipoIA) o.tipoIA = o.tipo;
+      // não era lombada: a pergunta sobre a pintura perde o sentido
+      if (v.tipo !== o.tipo && o.pintura) { o.incluir = o.incluir || o.pintura !== 'apagada'; o.pintura = ''; }
       o.tipo = v.tipo;
       o.obs = v.obs.trim();
       // só guarda a escolha quando ela contraria o GPS

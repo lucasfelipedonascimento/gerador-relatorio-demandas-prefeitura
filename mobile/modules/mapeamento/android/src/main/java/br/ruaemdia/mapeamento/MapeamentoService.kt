@@ -437,7 +437,13 @@ class MapeamentoService : LifecycleService(), LocationListener {
         UUID.randomUUID().toString(), tipo, conf, System.currentTimeMillis(),
         pos?.lat, pos?.lon, pos?.let { enderecos?.buscar(it.lat, it.lon, it.precisao) }, origem,
         tipoIA = tipo.takeIf { origem == "ia" }, caixa = caixa?.let(::lados),
-    )
+    ).apply {
+        // a IA não sabe se a pintura está apagada: fica fora do documento até a pessoa responder na revisão
+        if (tipo == "lombada" && origem == "ia") {
+            incluir = false
+            pintura = "conferir"
+        }
+    }
 
     /** Grava a foto, já borrada aqui, e avisa na tela. Só na thread de gravação. */
     private fun gravar(r: Registro, foto: Bitmap, caixa: RectF? = null) {
@@ -450,7 +456,10 @@ class MapeamentoService : LifecycleService(), LocationListener {
                 it.lat != null && it.lon != null && metros(it.lat!!, it.lon!!, pos.first, pos.second) < RAIO_REPETIDO
         }
         val aviso = if (antigo) "já mapeado antes" else "registrado"
-        principal.post { flutuante?.avisar("${TIPOS[r.tipo]} $aviso", r.endereco?.bairro) }
+        principal.post {
+            if (r.pintura == "conferir") flutuante?.avisar("Lombada vista", "Confira a pintura na revisão")
+            else flutuante?.avisar("${TIPOS[r.tipo]} $aviso", r.endereco?.bairro)
+        }
     }
 
     private fun avisarFalha() {

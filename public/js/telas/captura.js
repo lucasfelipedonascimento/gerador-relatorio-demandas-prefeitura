@@ -80,7 +80,7 @@ export async function captura(raiz) {
   function destacar(achado, quadro) {
     clearTimeout(sumir);
     const L = video.clientWidth, A = video.clientHeight;
-    etiqueta.textContent = TIPOS[achado.tipo].curto;
+    etiqueta.textContent = TIPOS[achado.tipo].visto || TIPOS[achado.tipo].curto;
     etiqueta.hidden = false;
     if (achado.caixa) {
       const esc = Math.max(L / quadro.width, A / quadro.height);
@@ -214,13 +214,15 @@ export async function captura(raiz) {
         return;
       }
     }
+    const conferir = origem === 'ia' && tipo === 'lombada'; // falta a pessoa dizer se a pintura está apagada
     let endereco = null;
     if (p) endereco = await buscarEndereco(p.lat, p.lon, p.precisao).catch(() => null);
     const o = {
       id: crypto.randomUUID(), sessao: sessao.id, tipo, conf, caixa, origem, t: Date.now(),
       tipoIA: origem === 'ia' ? tipo : null,
       lat: p?.lat ?? null, lon: p?.lon ?? null, precisao: p?.precisao ?? null,
-      endereco, foto: await canvasParaBlob(await borrarRostos(quadro), 0.75), obs: '', incluir: true,
+      endereco, foto: await canvasParaBlob(await borrarRostos(quadro), 0.75), obs: '', incluir: !conferir,
+      pintura: conferir ? 'conferir' : '',
     };
     await salvarSessao(sessao);
     await salvarOcorrencia(o);
@@ -232,7 +234,7 @@ export async function captura(raiz) {
       atualizarSituacao();
       navigator.vibrate?.(80);
       const antigo = p && deOutrosDias.some((x) => x.tipo === tipo && metros(x.lat, x.lon, p.lat, p.lon) < RAIO_REPETIDO);
-      avisar(`${TIPOS[tipo].curto} ${antigo ? 'já mapeado antes' : 'registrado'}`);
+      avisar(conferir ? 'Lombada vista: confira a pintura na revisão' : `${TIPOS[tipo].curto} ${antigo ? 'já mapeado antes' : 'registrado'}`);
     }
     // o nome com acento depende da internet: completa depois, sem segurar o registro
     if (endereco) {
