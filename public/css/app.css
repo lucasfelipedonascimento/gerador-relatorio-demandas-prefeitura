@@ -88,6 +88,7 @@ progress{width:100%;height:10px;accent-color:var(--azul)}
 .placa>div{border:2px solid #fff;border-radius:10px;padding:11px 14px 12px}
 .placa h1{font:700 26px/1.1 var(--semi);text-wrap:balance}
 .placa p{margin-top:4px;font-weight:500;font-size:15px}
+.marcas{pointer-events:none!important}
 .marco{position:absolute;pointer-events:none!important}
 .marco i{position:absolute;width:26px;height:26px;border:5px solid var(--sol)}
 .marco i:nth-child(1){left:0;top:0;border-right:0;border-bottom:0;border-top-left-radius:12px}
@@ -182,6 +183,24 @@ dialog h2{font:700 24px/1.2 var(--semi)}
 .filtros{display:flex;flex-wrap:wrap;gap:8px}
 .filtros button{min-height:44px;padding:0 14px;border-radius:12px;border:2px solid var(--linha);background:#fff;font-weight:600;font-size:14px}
 .filtros button[aria-pressed=true]{background:var(--azul);border-color:var(--azul);color:#fff}
+/* medição de tinta da faixa de pedestre e contorno do buraco e da rachadura */
+.tinta{display:flex;flex-direction:column;gap:5px;margin:4px 0}
+.barra-tinta{height:10px;border-radius:5px;overflow:hidden;background:#c0179b}
+.barra-tinta i{display:block;height:100%;background:#5fcf6a}
+.ampliada{display:flex;flex-direction:column;gap:10px}
+.ampliada img{display:block;width:100%;border-radius:14px}
+.camadas{position:relative}
+.camadas img+img{position:absolute;inset:0;height:100%}
+.legenda{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:14px}
+.legenda span{display:flex;align-items:center;gap:6px}
+.legenda i{width:14px;height:14px;border-radius:4px}
+.legenda .tem{background:#5fcf6a}
+.legenda .falta{background:#c0179b}
+.legenda .longe{background:#e1e5ee;border:1px solid var(--borda)}
+.numeros{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.numeros div{background:var(--ceu);border-radius:14px;padding:10px 14px}
+.numeros b{display:block;font-size:26px;line-height:1.1}
+.numeros span{font-size:14px;color:var(--suave)}
 .divisa{background:var(--ceu);border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:8px;margin:6px 0}
 .divisa div{display:flex;flex-wrap:wrap;gap:8px}
 .divisa button{min-height:44px;padding:0 14px;border-radius:12px;border:2px solid var(--azul);background:#fff;color:var(--azul);font-weight:600;font-size:14px}

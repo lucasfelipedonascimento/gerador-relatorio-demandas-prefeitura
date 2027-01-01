@@ -14,7 +14,8 @@ export type Estado = {
   problemas: number;
   bairro: string | null;
   cep: string | null;
-  destaque: { tipo: string; proporcao: number; caixa: [number, number, number, number] | null } | null;
+  /** Um por tipo de problema à vista; sem caixas quando a IA só classifica a cena. */
+  destaques: { tipo: string; proporcao: number; caixas: [number, number, number, number][] }[];
 };
 
 export type Registro = {
@@ -39,6 +40,13 @@ export type Registro = {
   obs: string;
   incluir: boolean;
   foto: string;
+  /**
+   * Tinta que resta na faixa de pedestre medida pela IA (0 a 1): média das listras e a pior; com várias, a mais gasta.
+   * faltam: listras que sumiram inteiras; longe: há listra distante demais para medir.
+   */
+  tinta: { media: number; pior: number; faixas: number; faltam: number; longe: boolean } | null;
+  /** O desenho dessa medição ou, no buraco e na rachadura, do contorno: transparente, para pôr por cima da foto. */
+  marca: string | null;
   /** Data do primeiro registro do mesmo problema em um dia anterior; calculada na tela. */
   antes?: number;
   urgente: boolean;

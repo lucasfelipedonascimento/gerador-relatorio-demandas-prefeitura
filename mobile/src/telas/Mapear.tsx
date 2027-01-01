@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { StyleSheet, Text, View, useWindowDimensions, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -6,30 +6,34 @@ import Mapeamento, { Visor, type Estado } from '../../modules/mapeamento';
 import { TIPOS, formatarCep, plural } from '../dados';
 import { Botao, Cor, Folha, Letra, Voltar, estilos } from '../ui';
 
-/** Os quatro cantos amarelos em volta do problema (a câmera cobre a tela, então é cortada). */
-function Moldura({ destaque }: { destaque: NonNullable<Estado['destaque']> }) {
+type Destaque = Estado['destaques'][number];
+
+/** Os quatro cantos amarelos em volta de cada problema (a câmera cobre a tela, então é cortada). */
+function Molduras({ destaque, linha }: { destaque: Destaque; linha: number }) {
   const { width: L, height: A } = useWindowDimensions();
   const nome = TIPOS[destaque.tipo]?.visto ?? TIPOS[destaque.tipo]?.curto;
-  if (!destaque.caixa) return <Text style={[s.etiqueta, { alignSelf: 'center', top: A * 0.45 }]}>{nome}</Text>;
+  // sem lugar definido na foto: as etiquetas ficam uma embaixo da outra, no meio
+  if (!destaque.caixas.length) return <Text style={[s.etiqueta, { alignSelf: 'center', top: A * 0.45 + linha * 44 }]}>{nome}</Text>;
 
   const escala = Math.max(L / destaque.proporcao, A);
   const largura = escala * destaque.proporcao;
-  const [x, y, w, h] = destaque.caixa;
-  const esquerda = (L - largura) / 2 + x * largura;
-  const alto = (A - escala) / 2 + y * escala;
   const canto = (lados: ViewStyle) => <View style={[s.canto, lados]} />;
 
-  return (
-    <>
-      <View style={{ position: 'absolute', left: esquerda, top: alto, width: w * largura, height: h * escala }}>
-        {canto({ left: 0, top: 0, borderLeftWidth: 5, borderTopWidth: 5, borderTopLeftRadius: 12 })}
-        {canto({ right: 0, top: 0, borderRightWidth: 5, borderTopWidth: 5, borderTopRightRadius: 12 })}
-        {canto({ left: 0, bottom: 0, borderLeftWidth: 5, borderBottomWidth: 5, borderBottomLeftRadius: 12 })}
-        {canto({ right: 0, bottom: 0, borderRightWidth: 5, borderBottomWidth: 5, borderBottomRightRadius: 12 })}
-      </View>
-      <Text style={[s.etiqueta, { left: Math.max(8, Math.min(L - 130, esquerda)), top: Math.max(8, alto - 44) }]}>{nome}</Text>
-    </>
-  );
+  return destaque.caixas.map(([x, y, w, h], i) => {
+    const esquerda = (L - largura) / 2 + x * largura;
+    const alto = (A - escala) / 2 + y * escala;
+    return (
+      <Fragment key={i}>
+        <View style={{ position: 'absolute', left: esquerda, top: alto, width: w * largura, height: h * escala }}>
+          {canto({ left: 0, top: 0, borderLeftWidth: 5, borderTopWidth: 5, borderTopLeftRadius: 12 })}
+          {canto({ right: 0, top: 0, borderRightWidth: 5, borderTopWidth: 5, borderTopRightRadius: 12 })}
+          {canto({ left: 0, bottom: 0, borderLeftWidth: 5, borderBottomWidth: 5, borderBottomLeftRadius: 12 })}
+          {canto({ right: 0, bottom: 0, borderRightWidth: 5, borderBottomWidth: 5, borderBottomRightRadius: 12 })}
+        </View>
+        <Text style={[s.etiqueta, { left: Math.max(8, Math.min(L - 130, esquerda)), top: Math.max(8, alto - 44) }]}>{nome}</Text>
+      </Fragment>
+    );
+  });
 }
 
 export function Mapear({ estado, voltar, encerrar }: { estado: Estado | null; voltar: () => void; encerrar: () => void }) {
@@ -40,7 +44,9 @@ export function Mapear({ estado, voltar, encerrar }: { estado: Estado | null; vo
   return (
     <View style={{ flex: 1, backgroundColor: Cor.tinta }}>
       <Visor style={StyleSheet.absoluteFill} />
-      {estado?.destaque && <Moldura destaque={estado.destaque} />}
+      {estado?.destaques.map((d) => (
+        <Molduras key={d.tipo} destaque={d} linha={estado.destaques.filter((x) => !x.caixas.length).indexOf(d)} />
+      ))}
       {estado?.pausado && (
         <View style={[StyleSheet.absoluteFill, s.pausado]}>
           <Text style={[estilos.subtitulo, { color: Cor.branco }]}>Mapeamento pausado</Text>

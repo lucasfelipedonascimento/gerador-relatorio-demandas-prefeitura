@@ -11,6 +11,8 @@ export const TIPOS: Record<string, { nome: string; curto: string; visto?: string
   bueiro: { nome: 'Bueiro aberto ou danificado', curto: 'Bueiro' },
   iluminacao: { nome: 'Iluminação pública com defeito', curto: 'Iluminação' },
   faixa: { nome: 'Faixa de pedestre apagada', curto: 'Faixa apagada', experimental: true },
+  linha: { nome: 'Linha da rua com pintura apagada', curto: 'Linha apagada', experimental: true },
+  ciclofaixa: { nome: 'Ciclofaixa com pintura apagada', curto: 'Ciclofaixa apagada', experimental: true },
   lombada: { nome: 'Lombada com pintura apagada', curto: 'Lombada apagada', visto: 'Lombada', experimental: true },
   semaforo: { nome: 'Pedido de instalação de semáforo', curto: 'Novo semáforo' },
   sinalizacao: { nome: 'Pedido de sinalização (placa, faixa ou lombada)', curto: 'Nova sinalização' },

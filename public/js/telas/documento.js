@@ -103,7 +103,7 @@ const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.doc
 async function prepararImagens(fotos, print) {
   for (const [px, q] of PRESETS) {
     const prontas = [];
-    for (const f of fotos) prontas.push(await comprimir(f.blob, px, q, f.caixa));
+    for (const f of fotos) prontas.push(await comprimir(f.blob, px, q, f.caixas));
     const app = print ? await comprimir(print, px, q) : null;
     if (prontas.reduce((s, b) => s + b.size, app?.size || 0) <= LIMITE_ENVIO) return { prontas, app };
   }
@@ -289,7 +289,7 @@ export function dados(raiz, manual) {
   async function gerarUm(documento, numero) {
     const itens = documento ? documento.itens : null;
     const entradas = itens ? porFoto(itens) : [];
-    const { prontas, app } = await prepararImagens(itens ? entradas.map(({ f }) => ({ blob: f.foto, caixa: f.caixa })) : fotos, printApp);
+    const { prontas, app } = await prepararImagens(itens ? entradas.map(({ f }) => ({ blob: f.foto, caixas: f.caixa ? [f.caixa, ...(f.outras || [])] : [] })) : fotos, printApp);
     const fd = new FormData();
     fd.append('solicitante', quem);
     fd.append('regiao', quem === 'conselheiro' ? valor('regiao') : '');

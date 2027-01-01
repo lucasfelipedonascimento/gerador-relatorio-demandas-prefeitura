@@ -66,11 +66,11 @@ class MapeamentoModule : Module() {
                 "problemas" to Estado.encontradas,
                 "bairro" to Estado.endereco?.bairro,
                 "cep" to Estado.endereco?.cep,
-                "destaque" to Estado.destaque?.takeIf { SystemClock.elapsedRealtime() - it.quando < 1600 }?.let {
+                "destaques" to Estado.destaques.filter { SystemClock.elapsedRealtime() - it.quando < DURACAO_DESTAQUE }.map {
                     mapOf(
                         "tipo" to it.tipo,
                         "proporcao" to it.proporcao,
-                        "caixa" to it.caixa?.let { c -> listOf(c.left.toDouble(), c.top.toDouble(), c.width().toDouble(), c.height().toDouble()) },
+                        "caixas" to it.caixas.map { c -> listOf(c.left.toDouble(), c.top.toDouble(), c.width().toDouble(), c.height().toDouble()) },
                     )
                 },
             )
@@ -102,6 +102,13 @@ class MapeamentoModule : Module() {
                     "orgao" to r.orgao,
                     "pintura" to r.pintura,
                     "foto" to Uri.fromFile(r.foto(context)).toString(),
+                    "tinta" to r.tinta?.let { t -> 
+                        mapOf(
+                            "media" to t[0].toDouble(), "pior" to t[1].toDouble(), "faixas" to 1 + r.outras.size,
+                            "faltam" to (t.getOrNull(3) ?: 0f).toInt(), "longe" to (t.getOrNull(4) == 1f),
+                        )
+                    },
+                    "marca" to r.marca(context).takeIf { it.exists() }?.let { Uri.fromFile(it).toString() },
                 )
             }
         }

@@ -7,6 +7,19 @@ documento de solicitação à prefeitura de João Pessoa, em **Word + PDF**, com
   iluminação e os pedidos de semáforo ou sinalização nova são marcados à mão.
   Faixa de pedestre apagada, rachadura, pichação e placa vandalizada ou danificada são detectadas em caráter
   **experimental** e também podem ser marcadas à mão.
+- A faixa de pedestre só é registrada quando precisa de pintura, e quem decide é a IA: um classificador julga a
+  pintura e uma medição conta a tinta que resta em cada listra. Listra que sumiu no meio das outras é achada pelo espaço entre elas e
+  conta como zero de tinta. A faixa em bom estado é ignorada.
+  Quando há listra sumida, a conta segue até o outro lado da rua: o tamanho é o da maior listra visível, e nenhuma
+  listra é posta fora da pista. Ela roda à parte e chega alguns segundos depois do registro.
+- Linha da rua gasta (amarela ou branca) e ciclofaixa apagada também são registradas, em caráter experimental, só
+  quando vistas em duas fotos. Nelas o app não mostra a porcentagem de tinta: na linha, esse número não separa a gasta da boa.
+- O que está no chão é procurado em toda foto; lixo, entulho, mato, pichação e placa se revezam entre as fotos, para a
+  leitura não demorar. A tela mostra quanto tempo a última levou.
+  Na revisão, a medição aparece por cima da foto, que não é alterada; o documento leva a foto sem ela.
+- Buraco e rachadura ganham um contorno da área danificada na revisão, também por cima da foto e fora do
+  documento. É experimental e não indica a gravidade.
+- Vários problemas na mesma foto são marcados juntos; os do mesmo tipo no mesmo ponto viram um registro só.
 - A lombada amarela e preta também é detectada, em caráter experimental, mas a IA não sabe se a pintura está
   gasta: ela fica fora do documento até a pessoa responder, na revisão, se está apagada.
 - Rua, número próximo, bairro e CEP vêm do GPS e de uma base do IBGE guardada no aparelho.

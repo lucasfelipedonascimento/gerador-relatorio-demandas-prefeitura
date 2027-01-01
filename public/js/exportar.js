@@ -42,7 +42,7 @@ export async function exportarZip(ocorrencias) {
     arquivos.push({ nome: foto, dados: new Uint8Array(await o.foto.arrayBuffer()) });
     dados.push({
       foto, quando: o.t, origem: o.origem, tipoIA: o.tipoIA ?? null, tipo: o.tipo,
-      confianca: o.conf, caixa: o.caixa ?? null, incluir: o.incluir, obs: o.obs, contorno: false, junto: o.junto || '', pintura: o.pintura || '',
+      confianca: o.conf, caixa: o.caixa ?? null, outras: o.outras ?? [], tinta: o.tinta ? [o.tinta.media, o.tinta.pior, o.tinta.gasta ?? 0, o.tinta.faltam ?? 0] : null, incluir: o.incluir, obs: o.obs, contorno: false, junto: o.junto || '', pintura: o.pintura || '',
     });
   }
   arquivos.push({ nome: 'dados.json', dados: new TextEncoder().encode(JSON.stringify(dados, null, 1)) });

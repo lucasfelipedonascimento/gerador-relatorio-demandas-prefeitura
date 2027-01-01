@@ -4,10 +4,13 @@ import { avisar, botao, folha, icone, ir, voltar } from '/js/ui.js';
 import { apagarSessao, listarTodasOcorrencias, salvarOcorrencia, salvarSessao } from '/js/banco.js';
 import { acentuar, buscarEndereco } from '/js/enderecos.js';
 import { criarGps } from '/js/posicao.js';
-import { analisar, borrarRostos, carregarIA } from '/js/ia.js';
+import { SUMIDAS, evidente } from '/js/tinta.js';
+import { analisar, borrarRostos, carregarIA, completarFaixa } from '/js/ia.js';
 import { agrupar, bairroDe, diaDe } from '/js/ocorrencias.js';
 
-const INTERVALO = 700; // ms entre análises
+const INTERVALO = 350; // ms entre o começo de uma análise e o da outra
+const PARADO = 2; // m/s: abaixo disso dá para olhar mais coisas em cada foto
+const ENTRE_FAIXAS = 3000; // ms: folga entre as contas da faixa de um lado ao outro, quando a medição comum não viu desgaste
 const CONF_DIRETA = 0.65; // acima disso basta um quadro; abaixo, 2 dos últimos 3
 const RAIO_REPETIDO = 20; // m: o mesmo tipo de problema nesse raio é o mesmo problema
 // visto sem interrupção enquanto o carro anda também é o mesmo problema
@@ -16,7 +19,7 @@ const RAIO_CONTINUO = 60; // m
 const PRECISAO_MAX = 60; // m: GPS pior que isso não registra sozinho
 const IDADE_MAX = 60000; // ms: posição velha demais não vale
 const PASSO_PERCURSO = 8; // m entre pontos do caminho
-const MARCAVEIS = ['buraco', 'rachadura', 'lixo', 'entulho', 'mato', 'bueiro', 'iluminacao', 'faixa', 'lombada', 'semaforo', 'sinalizacao', 'pichacao', 'placa', 'calcamento', 'calcada', 'poda', 'alagamento', 'esgoto'];
+const MARCAVEIS = ['buraco', 'rachadura', 'lixo', 'entulho', 'mato', 'bueiro', 'iluminacao', 'faixa', 'linha', 'ciclofaixa', 'lombada', 'semaforo', 'sinalizacao', 'pichacao', 'placa', 'calcamento', 'calcada', 'poda', 'alagamento', 'esgoto'];
 
 const espera = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
@@ -30,7 +33,9 @@ export async function captura(raiz) {
 
   let vivo = true, stream = null, relogioGps = null, trava = null, iaPronta = false;
   let pos = null, pontoEndereco = null, salvoEm = 0, ultimoEm = 0, folhaAberta = null, sumir = 0;
-  const historico = [];
+  let leitura = 0, contando = false, contouEm = 0;
+  const historico = new Map(); // tipo -> se foi visto nas últimas 3 fotos em que a IA procurou por ele
+  const contas = new Set(); // faixas sendo completadas até o outro lado da rua
   const gps = criarGps(); // média das últimas leituras
   const vistos = new Map(); // tipo -> quando foi visto pela última vez e qual registro
   let fila = Promise.resolve(); // grava uma ocorrência de cada vez, para não duplicar
@@ -41,12 +46,11 @@ export async function captura(raiz) {
   const quantos = el('b', {}, '0');
   const rotulo = el('strong', {}, 'problemas encontrados');
   const situacao = el('span', { class: 'suave' }, 'Preparando o reconhecimento…');
-  const marco = el('div', { class: 'marco', hidden: true }, el('i'), el('i'), el('i'), el('i'));
-  const etiqueta = el('div', { class: 'etiqueta', hidden: true });
+  const marcas = el('div', { class: 'marcas' });
   const erroCamera = el('div', { style: 'margin:16px', hidden: true });
 
   raiz.className = 'camera';
-  raiz.append(video, marco, etiqueta,
+  raiz.append(video, marcas,
     el('div', { class: 'sobre' },
       el('div', { class: 'placa' }, el('div', {}, rua, local)),
       erroCamera,
@@ -72,29 +76,33 @@ export async function captura(raiz) {
       const min = Math.floor((Date.now() - ultimoEm) / 60000);
       texto = min < 1 ? 'O último foi agora' : `O último foi há ${min} min`;
     } else texto = 'Procurando problemas';
+    if (leitura && stream && pos) texto += ` · leitura ${(leitura / 1000).toFixed(1).replace('.', ',')} s`;
     situacao.textContent = texto;
   }
   const relogio = setInterval(atualizarSituacao, 2000);
 
-  /** Desenha a moldura sobre o vídeo (que é cortado para cobrir a tela). */
-  function destacar(achado, quadro) {
+  /** Desenha as molduras de tudo o que foi visto sobre o vídeo (que é cortado para cobrir a tela). */
+  function destacar(achados, quadro) {
     clearTimeout(sumir);
     const L = video.clientWidth, A = video.clientHeight;
-    etiqueta.textContent = TIPOS[achado.tipo].visto || TIPOS[achado.tipo].curto;
-    etiqueta.hidden = false;
-    if (achado.caixa) {
-      const esc = Math.max(L / quadro.width, A / quadro.height);
-      const dx = (L - quadro.width * esc) / 2, dy = (A - quadro.height * esc) / 2;
-      const [x, y, w, h] = achado.caixa;
-      const esquerda = dx + x * quadro.width * esc, alto = dy + y * quadro.height * esc;
-      Object.assign(marco.style, { left: `${esquerda}px`, top: `${alto}px`, width: `${w * quadro.width * esc}px`, height: `${h * quadro.height * esc}px` });
-      Object.assign(etiqueta.style, { left: `${Math.max(8, Math.min(L - 130, esquerda))}px`, top: `${Math.max(8, alto - 44)}px`, transform: '' });
-      marco.hidden = false;
-    } else {
-      marco.hidden = true;
-      Object.assign(etiqueta.style, { left: '50%', top: '45%', transform: 'translateX(-50%)' });
-    }
-    sumir = setTimeout(() => { marco.hidden = true; etiqueta.hidden = true; }, 1600);
+    const esc = Math.max(L / quadro.width, A / quadro.height);
+    const dx = (L - quadro.width * esc) / 2, dy = (A - quadro.height * esc) / 2;
+    let semLugar = 0; // só a cena foi reconhecida: as etiquetas ficam uma embaixo da outra, no meio
+    marcas.replaceChildren(...achados.flatMap((a) => {
+      const nome = TIPOS[a.tipo].visto || TIPOS[a.tipo].curto;
+      if (!a.caixa) {
+        return [el('div', { class: 'etiqueta', style: `left:50%;top:calc(45% + ${44 * semLugar++}px);transform:translateX(-50%)` }, nome)];
+      }
+      return [a.caixa, ...(a.outras || [])].flatMap(([x, y, w, h]) => {
+        const esquerda = dx + x * quadro.width * esc, alto = dy + y * quadro.height * esc;
+        return [
+          el('div', { class: 'marco', style: `left:${esquerda}px;top:${alto}px;width:${w * quadro.width * esc}px;height:${h * quadro.height * esc}px` },
+            el('i'), el('i'), el('i'), el('i')),
+          el('div', { class: 'etiqueta', style: `left:${Math.max(8, Math.min(L - 130, esquerda))}px;top:${Math.max(8, alto - 44)}px` }, nome),
+        ];
+      });
+    }));
+    sumir = setTimeout(() => marcas.replaceChildren(), 1600);
   }
 
   // ---------- localização ----------
@@ -123,8 +131,8 @@ export async function captura(raiz) {
   }
 
   function aoLocalizar({ coords, timestamp }) {
-    pos = { lat: coords.latitude, lon: coords.longitude, precisao: coords.accuracy, t: timestamp };
-    gps.guardar({ ...pos, vel: coords.speed, rumo: coords.heading });
+    pos = { lat: coords.latitude, lon: coords.longitude, precisao: coords.accuracy, t: timestamp, vel: coords.speed };
+    gps.guardar({ ...pos, rumo: coords.heading });
     if (!pontoEndereco || metros(pontoEndereco.lat, pontoEndereco.lon, pos.lat, pos.lon) > 10) {
       pontoEndereco = pos;
       mostrarEndereco(pos);
@@ -197,7 +205,7 @@ export async function captura(raiz) {
     return fila;
   }
 
-  async function gravar({ tipo, conf, caixa, quadro, p, origem }) {
+  async function gravar({ tipo, conf, caixa, outras = [], tinta = null, marca = null, detalhe = '', inteira = null, quadro, p, origem }) {
     if (origem === 'ia') {
       const visto = vistos.get(tipo);
       const continuo = visto && Date.now() - visto.quando < FOLGA_CONTINUA
@@ -208,8 +216,9 @@ export async function captura(raiz) {
         vistos.set(tipo, { quando: Date.now(), o: igual });
         // mesma ocorrência vista melhor: troca só a foto
         if (desta.includes(igual) && igual.origem === 'ia' && conf > igual.conf + 0.1) {
-          Object.assign(igual, { conf, caixa, foto: await canvasParaBlob(await borrarRostos(quadro), 0.75) });
+          Object.assign(igual, { conf, caixa, outras, tinta, marca, foto: await canvasParaBlob(await borrarRostos(quadro), 0.75) });
           await salvarOcorrencia(igual);
+          completar(igual, inteira);
         }
         return;
       }
@@ -218,15 +227,16 @@ export async function captura(raiz) {
     let endereco = null;
     if (p) endereco = await buscarEndereco(p.lat, p.lon, p.precisao).catch(() => null);
     const o = {
-      id: crypto.randomUUID(), sessao: sessao.id, tipo, conf, caixa, origem, t: Date.now(),
+      id: crypto.randomUUID(), sessao: sessao.id, tipo, conf, caixa, outras, tinta, marca, origem, t: Date.now(),
       tipoIA: origem === 'ia' ? tipo : null,
       lat: p?.lat ?? null, lon: p?.lon ?? null, precisao: p?.precisao ?? null,
-      endereco, foto: await canvasParaBlob(await borrarRostos(quadro), 0.75), obs: '', incluir: !conferir,
+      endereco, foto: await canvasParaBlob(await borrarRostos(quadro), 0.75), obs: detalhe, incluir: !conferir,
       pintura: conferir ? 'conferir' : '',
     };
     await salvarSessao(sessao);
     await salvarOcorrencia(o);
     desta.push(o);
+    completar(o, inteira);
     if (origem === 'ia') vistos.set(tipo, { quando: o.t, o });
     ultimoEm = o.t;
     if (vivo) {
@@ -240,6 +250,28 @@ export async function captura(raiz) {
     if (endereco) {
       acentuar(endereco).then((x) => { o.endereco = x; return salvarOcorrencia(o); }).catch(console.warn);
     }
+  }
+
+  /** Leva a medição da faixa já gravada até o outro lado da rua, sem segurar a câmera. */
+  function completar(o, inteira) {
+    if (!inteira) return;
+    const { foto } = o;
+    const conta = completarFaixa(inteira).then((r) => {
+      if (!r || o.foto !== foto) return null; // vale a medição comum, ou a foto já foi trocada por outra melhor
+      Object.assign(o, r);
+      return salvarOcorrencia(o);
+    }).catch(console.warn).finally(() => contas.delete(conta));
+    contas.add(conta);
+  }
+
+  /** A faixa parece boa, mas pode ter listras que sumiram do outro lado da rua: confere à parte. */
+  async function conferirFaixa(inteira, quadro, p) {
+    if (contando || Date.now() - contouEm < ENTRE_FAIXAS) return;
+    contando = true;
+    try {
+      const r = await completarFaixa(inteira);
+      if (vivo && r?.tinta.faltam >= SUMIDAS) await registrar({ tipo: 'faixa', conf: inteira.conf, ...r, quadro, p, origem: 'ia' });
+    } finally { contando = false; contouEm = Date.now(); }
   }
 
   function marcar() {
@@ -263,16 +295,20 @@ export async function captura(raiz) {
     const quadro = quadroAtual();
     if (!quadro) return;
     const p = gps.onde(); // onde a foto foi tirada
-    const { achados } = await analisar(quadro);
+    const { achados, olhados, inteira, ms } = await analisar(quadro, pos.vel !== null && pos.vel < PARADO);
     if (!vivo) return;
-    historico.push(achados.map((a) => a.tipo));
-    if (historico.length > 3) historico.shift();
+    leitura = ms;
+    const tipos = achados.map((a) => a.tipo);
+    for (const tipo of new Set([...olhados, ...tipos])) historico.set(tipo, [...(historico.get(tipo) || []), tipos.includes(tipo)].slice(-3));
+    if (achados.length) destacar(achados, quadro);
     for (const a of achados) {
-      destacar(a, quadro);
-      if (a.conf >= CONF_DIRETA || historico.filter((h) => h.includes(a.tipo)).length >= 2) {
-        await registrar({ ...a, quadro, p, origem: 'ia' });
+      // faixa com desgaste no limite também espera a segunda foto: a sombra de uma só pode enganar a medição
+      const basta = a.conf >= CONF_DIRETA && (!a.tinta || evidente(a.tinta));
+      if (basta || historico.get(a.tipo).filter(Boolean).length >= 2) {
+        await registrar({ ...a, inteira: a.tipo === 'faixa' ? inteira : null, quadro, p, origem: 'ia' });
       }
     }
+    if (inteira && !tipos.includes('faixa')) conferirFaixa(inteira, quadro, p).catch(console.warn);
   }
 
   async function laco() {
@@ -282,7 +318,7 @@ export async function captura(raiz) {
         && pos.precisao <= PRECISAO_MAX && Date.now() - pos.t < IDADE_MAX) {
         try { await analisarQuadro(); } catch (e) { console.warn(e); await espera(2000); }
       }
-      await espera(Math.max(100, INTERVALO - (performance.now() - inicio)));
+      await espera(Math.max(60, INTERVALO - (performance.now() - inicio)));
     }
   }
 
@@ -299,6 +335,7 @@ export async function captura(raiz) {
     if (relogioGps !== null) navigator.geolocation.clearWatch(relogioGps);
     trava?.release().catch(() => {});
     await fila;
+    await Promise.all(contas);
     sessao.fim = Date.now();
     if (desta.length) await salvarSessao(sessao);
     else await apagarSessao(sessao.id);

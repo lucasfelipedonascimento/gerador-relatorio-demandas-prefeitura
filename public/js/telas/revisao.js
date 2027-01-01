@@ -8,6 +8,7 @@ import { criarMapa } from '/js/mapa.js';
 import { borrarArea } from '/js/borrar.js';
 import { exportarZip } from '/js/exportar.js';
 import { ORGAOS, carregarRodovias, orgaoDe, rodoviaEm, sugerido } from '/js/orgaos.js';
+import { porAparencia } from '/js/tinta.js';
 import { pedido } from '/js/telas/documento.js';
 
 const doDia = async (dia) => marcarAnteriores(unir(await listarTodasOcorrencias())).filter((o) => diaDe(o.t) === dia);
@@ -27,6 +28,47 @@ const textoGerar = (itens) => {
   return orgaos > 1 ? `Gerar ${orgaos} documentos com ${fotos}` : `Gerar documento com ${fotos}`;
 };
 const seloOrgao = (id) => el('span', { class: `orgao ${id}` }, ORGAOS[id].selo);
+
+/** A medição de tinta da faixa; some se a pessoa trocou o tipo. */
+const medicaoDe = (o) => (o.tipo === 'faixa' && o.tinta) || null;
+const PINTADOS = ['linha', 'ciclofaixa'];
+/** O contorno do buraco, da rachadura ou da pintura gasta; some se a pessoa trocou para outro tipo. */
+const contornoDe = (o) => (['buraco', 'rachadura', ...PINTADOS].includes(o.tipo) && !o.tinta && o.marca) || null;
+const marcaDe = (o) => (medicaoDe(o) ? o.marca : contornoDe(o)) || null;
+const porcento = (v) => `${Math.round(v * 100)}%`;
+const sumiram = (m) => (m.faltam ? plural(m.faltam, 'listra sumiu', 'listras sumiram') : '');
+
+/** A foto e a marcação da IA por cima: na faixa, a tinta com os números; no buraco e na rachadura, a área danificada. */
+function fotoMedida(o, url, marca) {
+  const foto = el('img', { src: url, alt: `Foto de ${nomeDe(o)}` });
+  const m = medicaoDe(o);
+  if (!m && !marca) return [foto];
+  const numeros = m && el('div', { class: 'numeros' },
+    el('div', {}, el('b', {}, porcento(m.media)), el('span', {}, 'de tinta, na média')),
+    el('div', {}, el('b', {}, porcento(m.pior)), el('span', {}, 'na pior listra')));
+  const notas = !m ? [
+    el('p', { class: 'pequeno suave' }, 'Marcação feita pela IA: pode passar um pouco do estrago ou deixar um pedaço de fora.'),
+  ] : [
+    m.faltam ? el('p', { class: 'pequeno suave' }, `${sumiram(m)} por completo: em rosa, onde deveria haver tinta.`) : null,
+    o.outras?.length ? el('p', { class: 'pequeno suave' }, 'Há mais de uma faixa gasta na foto: os números são da mais gasta.') : null,
+    porAparencia(m) ? el('p', { class: 'pequeno suave' }, 'Entrou na lista pela aparência da pintura, que a IA também avalia.') : null,
+  ];
+  if (!marca) return [foto, numeros, ...notas];
+  const camada = el('img', { src: marca, alt: '' });
+  const legenda = !m ? el('div', { class: 'legenda' }, el('span', {}, el('i', { class: 'falta' }), PINTADOS.includes(o.tipo) ? 'Pintura gasta' : 'Área danificada')) : el('div', { class: 'legenda' },
+    el('span', {}, el('i', { class: 'tem' }), 'Tem tinta'), el('span', {}, el('i', { class: 'falta' }), 'Falta tinta'),
+    m.longe ? el('span', {}, el('i', { class: 'longe' }), 'Longe demais para medir') : null);
+  const botoes = [[true, m ? 'Com medição' : 'Com marcação'], [false, 'Só a foto']].map(([com, texto]) => el('button', {
+    type: 'button', 'aria-pressed': String(com),
+    onclick: () => {
+      camada.hidden = !com;
+      legenda.style.visibility = com ? '' : 'hidden'; // sem tirar do lugar: a tela não pula
+      botoes.forEach((b, i) => b.setAttribute('aria-pressed', String(!i === com)));
+    },
+  }, texto));
+  return [el('div', { class: 'filtros', role: 'group', 'aria-label': 'O que mostrar na foto' }, botoes),
+    el('div', { class: 'camadas' }, foto, camada), legenda, numeros, ...notas];
+}
 
 export async function resumo(raiz, dia) {
   await carregarRodovias();
@@ -150,12 +192,23 @@ export async function revisao(raiz, dia, bairro) {
     juntando = juntando.includes(id) ? juntando.filter((x) => x !== id) : [...juntando, id];
     desenhar();
   };
+  const abrirFoto = (o) => {
+    const urls = [o.foto, marcaDe(o)].filter(Boolean).map((b) => URL.createObjectURL(b));
+    return { partes: fotoMedida(o, ...urls), soltar: () => urls.forEach(URL.revokeObjectURL) };
+  };
+  /** Na lista: quanto resta de tinta na faixa. */
+  const tinta = (o) => {
+    const m = medicaoDe(o);
+    return m && el('div', { class: 'tinta' }, el('b', {}, `Resta ${porcento(m.media)} da tinta`),
+      el('div', { class: 'barra-tinta' }, el('i', { style: `width:${porcento(m.media)}` })),
+      el('span', { class: 'pequeno suave' }, `${sumiram(m) || `Pior listra: ${porcento(m.pior)}`}.${o.marca ? ' Toque na foto para ver.' : ''}`));
+  };
   const ampliar = (o) => {
-    const url = URL.createObjectURL(o.foto);
-    const d = folha(el('div', {}, el('img', { src: url, alt: `Foto de ${nomeDe(o)}`, style: 'width:100%' }),
+    const { partes, soltar } = abrirFoto(o);
+    const d = folha(el('div', { class: 'ampliada' }, medicaoDe(o) || contornoDe(o) ? el('h2', {}, nomeDe(o)) : null, ...partes,
       botao('Borrar área', { onclick: () => { d.close(); borrar(o); } }, 'texto'),
       botao('Fechar', { onclick: () => d.close() }, 'claro')));
-    d.addEventListener('close', () => URL.revokeObjectURL(url));
+    d.addEventListener('close', soltar);
   };
   async function borrar(o) {
     const nova = await borrarArea(o.foto);
@@ -234,6 +287,8 @@ export async function revisao(raiz, dia, bairro) {
       el('div', { class: 'meio' },
         el('h2', {}, `${i + 1}. ${nomeDe(o)}`),
         el('p', {}, ruas.size > 1 && o.endereco ? `${o.endereco.rua}, ${numeroRua(o).toLowerCase()}` : o.endereco ? numeroRua(o) : 'Sem endereço: toque em Corrigir'),
+        tinta(o),
+        contornoDe(o) ? el('p', { class: 'pequeno suave' }, `Toque na foto para ver a ${PINTADOS.includes(o.tipo) ? 'pintura gasta' : 'área danificada'}.`) : null,
         TIPOS[o.tipo].experimental && o.origem === 'ia' && !o.pintura
           ? el('p', { class: 'pequeno suave' }, 'Detecção experimental. Se não for problema, desmarque.') : null,
         o.pintura === 'conferir' && !juntando && !o.resolvido ? pintura(o) : null,
@@ -324,8 +379,10 @@ export async function revisao(raiz, dia, bairro) {
         rodovia && id === indicado ? el('em', {}, 'Sugerido') : null)),
       rodovia ? el('p', { class: 'nota' }, `O GPS indica que o ponto está na ${rodovia.r}. Perto de marginal ou viaduto, confira antes de enviar.`) : null);
 
+    const medida = marcaDe(o) || medicaoDe(o) ? abrirFoto(o) : null;
     const form = el('form', {},
       el('h2', {}, 'Corrigir'),
+      medida ? el('div', { class: 'ampliada' }, ...medida.partes) : null,
       el('div', { class: 'campo' }, el('label', { for: 'c-tipo' }, 'Tipo de problema'), tipo),
       campo('rua', 'Rua', e.rua, { maxLength: 120 }),
       el('div', { class: 'dois' },
@@ -357,6 +414,7 @@ export async function revisao(raiz, dia, bairro) {
         },
       }, 'perigo'));
     const d = folha(form);
+    if (medida) d.addEventListener('close', medida.soltar);
     form.addEventListener('submit', async (ev) => {
       ev.preventDefault();
       const v = Object.fromEntries(new FormData(form));

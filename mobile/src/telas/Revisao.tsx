@@ -4,6 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import Mapeamento, { type Registro } from '../../modules/mapeamento';
 import { BorrarArea } from '../BorrarArea';
+import { FotoMedida, Tinta, temMarcacao } from '../FotoMedida';
 import { Mapa } from '../Mapa';
 import { IDS, ORGAOS, orgaoDe, rodoviaEm, sugerido, type Orgao } from '../orgaos';
 import { TIPOS, data, plural, acentuar, digitos, formatarCep, resolver, textoGravidade, vaiNoDocumento, juntar, separar as desjuntar, tudo, escolherLado, nomeDe, type Grupo } from '../dados';
@@ -128,6 +129,7 @@ export function Revisao({ grupo, registros, rodando, mudou, voltar, gerar }: {
                 <Text style={estilos.suave}>
                   {r.rua ? `${r.rua}${r.numero ? `, próximo ao nº ${r.numero}` : ''}` : 'Sem endereço: toque em Corrigir'}
                 </Text>
+                <Tinta registro={r} />
                 {r.pintura === 'conferir' && !juntando && !r.resolvido && <Pintura responder={async (pintura) => {
                   if (!livre()) return;
                   await Mapeamento.atualizarRegistro(r.id, { pintura, incluir: pintura === 'apagada' });
@@ -233,7 +235,9 @@ export function Revisao({ grupo, registros, rodando, mudou, voltar, gerar }: {
         />
       )}
       <Folha aberta={!!ampliada} fechar={() => setAmpliada(null)}>
-        {ampliada && <Image source={{ uri: ampliada.foto }} style={{ width: '100%', height: 460 }} resizeMode="contain" />}
+        {ampliada && (temMarcacao(ampliada)
+          ? <><Text style={estilos.subtitulo}>{nomeDe(ampliada)}</Text><FotoMedida registro={ampliada} /></>
+          : <Image source={{ uri: ampliada.foto }} style={{ width: '100%', height: 460 }} resizeMode="contain" />)}
         <Botao rotulo="Borrar área" variante="texto" aoTocar={() => {
           if (!livre()) return;
           setBorrando(ampliada);
@@ -341,6 +345,7 @@ function Correcao({ registro, registros, mudou, fechar }: {
   return (
     <>
       <Text style={estilos.subtitulo}>Corrigir</Text>
+      {temMarcacao(registro) && <FotoMedida registro={registro} />}
       <Opcoes opcoes={Object.entries(TIPOS).map(([k, v]) => [k, v.curto])} valor={tipo} aoEscolher={setTipo} />
       <Campo rotulo="Rua" value={rua} onChangeText={setRua} maxLength={120} />
       <Campo rotulo="Número próximo" value={numero} onChangeText={setNumero} keyboardType="number-pad" maxLength={6} />

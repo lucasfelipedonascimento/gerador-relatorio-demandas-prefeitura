@@ -28,6 +28,8 @@ val TIPOS = linkedMapOf(
     "bueiro" to "Bueiro",
     "iluminacao" to "Iluminação",
     "faixa" to "Faixa apagada",
+    "linha" to "Linha apagada",
+    "ciclofaixa" to "Ciclofaixa apagada",
     "lombada" to "Lombada apagada",
     "semaforo" to "Novo semáforo",
     "sinalizacao" to "Nova sinalização",
@@ -152,6 +154,8 @@ data class Registro(
     var versao: Int = 0, // muda quando a foto é borrada: a tela não mostra a antiga guardada na memória
     var tipoIA: String? = null, // o que a IA disse, antes de qualquer correção
     var caixa: List<Float>? = null, // x, y, largura e altura (0 a 1) do que a IA marcou
+    var outras: List<List<Float>> = emptyList(), // as demais do mesmo tipo na mesma foto, no formato de caixa
+    var tinta: List<Float>? = null, // tinta que resta na faixa de pedestre (0 a 1): média das listras, a pior delas, a nota de gasta do classificador, quantas sumiram e se há listra longe demais
     var antigo: Boolean = false, // gravado antes da cópia limpa: a foto da IA pode ter o contorno
     var urgente: Boolean = false,
     var escola: Boolean = false, // perto de escola ou hospital
@@ -165,6 +169,9 @@ data class Registro(
 
     /** Cópia sem o contorno desenhado, para treinar a IA; só existe quando há caixa. */
     fun limpa(context: Context) = File(context.filesDir, "fotos/$id-limpa.jpg")
+
+    /** A medição de tinta da faixa ou o contorno do buraco, da rachadura e da pintura gasta, transparente, para mostrar por cima da foto. */
+    fun marca(context: Context) = File(context.filesDir, "fotos/$id-tinta.png")
 }
 
 fun diaDe(t: Long): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(t))
@@ -190,11 +197,13 @@ object Registros {
 
     /** Grava um registro novo ou atualiza o que já existe; a foto é opcional na atualização. */
     @Synchronized
-    fun salvar(context: Context, registro: Registro, foto: Bitmap, limpa: Bitmap? = null) {
+    fun salvar(context: Context, registro: Registro, foto: Bitmap, limpa: Bitmap? = null, marca: Bitmap? = null) {
         val destino = registro.foto(context)
         destino.parentFile?.mkdirs()
         destino.outputStream().use { foto.compress(Bitmap.CompressFormat.JPEG, 75, it) }
         if (limpa != null) registro.limpa(context).outputStream().use { limpa.compress(Bitmap.CompressFormat.JPEG, 85, it) }
+        if (marca != null) registro.marca(context).outputStream().use { marca.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        else registro.marca(context).delete() // foto trocada: o desenho da antiga não serve
         val l = carregar(context)
         if (l.none { it.id == registro.id }) l.add(registro)
         gravar(context, l)
@@ -235,6 +244,7 @@ object Registros {
         gravar(context, l)
         registro.foto(context).delete()
         registro.limpa(context).delete()
+        registro.marca(context).delete()
     }
 
     @Synchronized
@@ -263,6 +273,7 @@ object Registros {
         .put("lat", r.lat).put("lon", r.lon).put("origem", r.origem)
         .put("obs", r.obs).put("incluir", r.incluir).put("versao", r.versao)
         .put("tipoIA", r.tipoIA).put("caixa", r.caixa?.let { c -> JSONArray(c.map { it.toDouble() }) })
+        .put("outras", caixasEmJson(r.outras)).put("tinta", r.tinta?.let { l -> JSONArray(l.map { it.toDouble() }) })
         .put("antigo", r.antigo)
         .put("urgente", r.urgente).put("escola", r.escola).put("resolvido", r.resolvido).put("junto", r.junto).put("orgao", r.orgao)
         .put("pintura", r.pintura)
@@ -270,6 +281,8 @@ object Registros {
             JSONObject().put("rua", it.rua).put("numero", it.numero).put("bairro", it.bairro).put("cep", it.cep)
                 .apply { if (it.outroBairro.isNotEmpty()) put("outroBairro", it.outroBairro).put("outroCep", it.outroCep).put("outroNumero", it.outroNumero) }
         })
+
+    private fun numeros(c: JSONArray) = List(c.length()) { c.getDouble(it).toFloat() }
 
     private fun deJson(o: JSONObject) = Registro(
         o.getString("id"), o.getString("tipo"), o.getDouble("conf").toFloat(), o.getLong("t"),
@@ -286,7 +299,9 @@ object Registros {
         o.optBoolean("incluir", true),
         o.optInt("versao"),
         if (o.has("tipoIA")) o.getString("tipoIA") else null,
-        o.optJSONArray("caixa")?.let { c -> List(c.length()) { c.getDouble(it).toFloat() } },
+        o.optJSONArray("caixa")?.let(::numeros),
+        o.optJSONArray("outras")?.let { l -> List(l.length()) { numeros(l.getJSONArray(it)) } }.orEmpty(),
+        o.optJSONArray("tinta")?.let(::numeros),
         o.optBoolean("antigo", !o.has("antigo")),
         o.optBoolean("urgente"),
         o.optBoolean("escola"),
@@ -296,6 +311,8 @@ object Registros {
         o.optString("pintura"),
     )
 }
+
+private fun caixasEmJson(caixas: List<List<Float>>) = JSONArray(caixas.map { c -> JSONArray(c.map { it.toDouble() }) })
 
 /** Zip com as fotos de um dia e o que foi corrigido, para treinar a IA. Não leva endereço nem coordenadas. */
 fun exportarDia(context: Context, dia: String): File {
@@ -316,6 +333,8 @@ fun exportarDia(context: Context, dia: String): File {
                     .put("tipoIA", r.tipoIA ?: JSONObject.NULL).put("tipo", r.tipo)
                     .put("confianca", r.conf.toDouble())
                     .put("caixa", r.caixa?.let { c -> JSONArray(c.map { it.toDouble() }) } ?: JSONObject.NULL)
+                    .put("outras", caixasEmJson(r.outras))
+                    .put("tinta", r.tinta?.let { l -> JSONArray(l.take(4).map { it.toDouble() }) } ?: JSONObject.NULL)
                     .put("incluir", r.incluir).put("obs", r.obs).put("junto", r.junto).put("pintura", r.pintura)
                     // registros antigos da IA só têm a foto com o contorno amarelo desenhado
                     .put("contorno", r.antigo && r.origem == "ia"),
