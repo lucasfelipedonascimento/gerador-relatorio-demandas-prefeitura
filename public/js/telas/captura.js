@@ -10,12 +10,17 @@ import { agrupar, bairroDe, diaDe } from '/js/ocorrencias.js';
 
 const INTERVALO = 350; // ms entre o começo de uma análise e o da outra
 const PARADO = 2; // m/s: abaixo disso dá para olhar mais coisas em cada foto
+const ANDANDO = 5; // m/s: a partir daqui a faixa de pedestre passa depressa demais para uma leitura só
+const METROS_ENTRE_QUADROS = 8; // dos quadros que passaram durante a leitura, um a cada tantos metros é olhado, só para faixa
+const QUADROS_GUARDADOS = 6;
+const PARTE_DA_LEITURA = 0.5; // esses quadros gastam até isso do tempo da última leitura: mais que isso atrasaria os outros problemas
 const ENTRE_FAIXAS = 3000; // ms: folga entre as contas da faixa de um lado ao outro, quando a medição comum não viu desgaste
 const CONF_DIRETA = 0.65; // acima disso basta um quadro; abaixo, 2 dos últimos 3
+const LISTRAS_CERTAS = 4; // de carro não há segunda foto: tantas listras medidas já confirmam a faixa, mesmo com menos certeza
 const CONF_SUJEIRA = 0.8, SUJEIRA = ['entulho', 'lixo']; // olhados em toda foto: dá tempo de ver duas vezes, e a foto tremida engana uma
 const RAIO_REPETIDO = 20; // m: o mesmo tipo de problema nesse raio é o mesmo problema
 // visto sem interrupção enquanto o carro anda também é o mesmo problema
-const FOLGA_CONTINUA = 5000; // ms sem ver até considerar que passou
+const FOLGA_CONTINUA = 5000; // ms sem ver até considerar que passou; em aparelho lento, três leituras
 const RAIO_CONTINUO = 60; // m
 const PRECISAO_MAX = 60; // m: GPS pior que isso não registra sozinho
 const IDADE_MAX = 60000; // ms: posição velha demais não vale
@@ -45,7 +50,8 @@ export async function captura(raiz) {
 
   let vivo = true, stream = null, relogioGps = null, trava = null, iaPronta = false;
   let pos = null, pontoEndereco = null, salvoEm = 0, ultimoEm = 0, folhaAberta = null, sumir = 0, desenhos = [];
-  let leitura = 0, contando = false, contouEm = 0;
+  let leitura = 0, contando = false, contouEm = 0, ultimoOlhado = 0, msPassado = 0;
+  const passados = [];
   const historico = new Map(); // tipo -> se foi visto nas últimas 3 fotos em que a IA procurou por ele
   const contas = new Set(); // faixas sendo completadas até o outro lado da rua
   const gps = criarGps(); // média das últimas leituras
@@ -233,15 +239,15 @@ export async function captura(raiz) {
     return fila;
   }
 
-  async function gravar({ tipo, conf, caixa, outras = [], tinta = null, marca = null, detalhe = '', inteira = null, quadro, p, origem }) {
+  async function gravar({ tipo, conf, caixa, outras = [], tinta = null, marca = null, detalhe = '', inteira = null, quadro, p, origem, quando = Date.now() }) {
     if (origem === 'ia') {
       const visto = vistos.get(tipo);
-      const continuo = visto && Date.now() - visto.quando < FOLGA_CONTINUA
+      const continuo = visto && quando - visto.quando < Math.max(FOLGA_CONTINUA, 3 * leitura)
         && metros(visto.o.lat, visto.o.lon, p.lat, p.lon) < RAIO_CONTINUO;
       const igual = continuo ? visto.o : [...anteriores, ...desta].find((o) => o.tipo === tipo && o.lat !== null
         && metros(o.lat, o.lon, p.lat, p.lon) < RAIO_REPETIDO);
       if (igual) {
-        vistos.set(tipo, { quando: Date.now(), o: igual });
+        vistos.set(tipo, { quando, o: igual });
         // mesma ocorrência vista melhor: troca só a foto
         if (desta.includes(igual) && igual.origem === 'ia' && conf > igual.conf + 0.1) {
           Object.assign(igual, { conf, caixa, outras, tinta, marca, foto: await canvasParaBlob(await borrarRostos(quadro), 0.75) });
@@ -255,7 +261,7 @@ export async function captura(raiz) {
     let endereco = null;
     if (p) endereco = await buscarEndereco(p.lat, p.lon, p.precisao).catch(() => null);
     const o = {
-      id: crypto.randomUUID(), sessao: sessao.id, tipo, conf, caixa, outras, tinta, marca, origem, t: Date.now(),
+      id: crypto.randomUUID(), sessao: sessao.id, tipo, conf, caixa, outras, tinta, marca, origem, t: quando,
       tipoIA: origem === 'ia' ? tipo : null,
       lat: p?.lat ?? null, lon: p?.lon ?? null, precisao: p?.precisao ?? null, rumo: p?.rumo ?? null,
       endereco, foto: await canvasParaBlob(await borrarRostos(quadro), 0.75), obs: detalhe, incluir: !conferir,
@@ -323,20 +329,53 @@ export async function captura(raiz) {
     const quadro = quadroAtual();
     if (!quadro) return;
     const p = gps.onde(); // onde a foto foi tirada
-    const t = Date.now(), { achados, olhados, inteira, ms, modelos } = await analisar(quadro, pos.vel !== null && pos.vel < PARADO);
-    if (!vivo) return;
-    leitura = ms;
+    const t = Date.now(), vel = pos.vel ?? null;
+    ultimoOlhado = t;
+    const guarda = setInterval(guardarPassado, INTERVALO);
+    try {
+      const r = await analisar(quadro, { parado: vel !== null && vel < PARADO, andando: vel >= ANDANDO });
+      if (!vivo) return;
+      leitura = r.ms;
+      sessao.leituras.push({ t, ms: r.ms, vel, modelos: r.modelos, achados: r.achados.map((a) => a.tipo) });
+      receber(r, quadro, p, t);
+      const fila = passados.splice(0); // os que chegarem agora ficam para a próxima vez
+      const cabem = Math.min(fila.length, Math.max(1, Math.floor(PARTE_DA_LEITURA * leitura / (msPassado || leitura / 3))));
+      for (let i = 0; i < cabem; i++) {
+        const q = fila[Math.floor((i + 0.5) * fila.length / cabem)], inicio = performance.now(); // espalhados pelo trecho
+        const s = await analisar(q.quadro, { soFaixa: true });
+        if (!vivo) return;
+        const ms = performance.now() - inicio;
+        msPassado = msPassado ? (msPassado + ms) / 2 : ms;
+        receber(s, q.quadro, q.p, q.t);
+      }
+    } finally { clearInterval(guarda); }
+  }
+
+  /** Guarda o que a câmera vê enquanto a IA olha outra foto, se o carro andou o bastante desde o último quadro. Cheia a fila, sai o mais antigo. */
+  function guardarPassado() {
+    const t = Date.now();
+    if (!(pos?.vel >= ANDANDO) || ((t - ultimoOlhado) / 1000) * pos.vel < METROS_ENTRE_QUADROS) return;
+    const quadro = quadroAtual();
+    if (!quadro) return;
+    ultimoOlhado = t;
+    if (passados.length === QUADROS_GUARDADOS) passados.shift();
+    passados.push({ quadro, p: gps.onde(), t });
+  }
+
+  /** Mostra o que a IA viu num quadro e registra o que já dá para acreditar. */
+  function receber({ achados, olhados, inteira }, quadro, p, t) {
     const tipos = achados.map((a) => a.tipo);
-    sessao.leituras.push({ t, ms, vel: pos.vel ?? null, modelos, achados: tipos });
     // a cena só olha uma foto em cada três: o que ela vê é contado à parte
     const chave = (a) => (a.daCena ? `cena:${a.tipo}` : a.tipo), chaves = achados.map(chave);
     for (const c of new Set([...olhados, ...chaves])) historico.set(c, [...(historico.get(c) || []), chaves.includes(c)].slice(-3));
     if (achados.length) destacar(achados, quadro);
     for (const a of achados) {
       // faixa com desgaste no limite também espera a segunda foto: a sombra de uma só pode enganar a medição
-      const basta = a.conf >= (SUJEIRA.includes(chave(a)) ? CONF_SUJEIRA : CONF_DIRETA) && (!a.tinta || evidente(a.tinta));
+      const certa = a.conf >= (SUJEIRA.includes(chave(a)) ? CONF_SUJEIRA : CONF_DIRETA) || (a.tinta?.listras >= LISTRAS_CERTAS && pos?.vel >= ANDANDO);
+      const basta = certa && (!a.tinta || evidente(a.tinta));
       if (basta || historico.get(chave(a)).filter(Boolean).length >= 2) {
-        await registrar({ ...a, inteira: a.tipo === 'faixa' ? inteira : null, quadro, p, origem: 'ia' });
+        // sem esperar: borrar e gravar não seguram a próxima leitura
+        registrar({ ...a, inteira: a.tipo === 'faixa' ? inteira : null, quadro, p, origem: 'ia', quando: t });
       }
     }
     if (inteira && !tipos.includes('faixa')) conferirFaixa(inteira, quadro, p).catch(console.warn);

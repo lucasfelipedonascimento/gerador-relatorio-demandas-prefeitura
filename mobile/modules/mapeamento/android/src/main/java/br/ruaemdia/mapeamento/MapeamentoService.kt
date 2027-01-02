@@ -100,11 +100,16 @@ private const val INTERVALO = 300L // ms entre imagens guardadas enquanto a IA t
 private const val GRAUS_A_CADA = 15_000L // ms entre as medidas de temperatura
 private const val ENTRE_FAIXAS = 3000L // ms: folga entre as contas da faixa de um lado ao outro, quando a medição comum não viu desgaste
 private const val PARADO = 2f // m/s: abaixo disso dá para olhar mais coisas em cada foto
+private const val ANDANDO = 5f // m/s: a partir daqui a faixa de pedestre passa depressa demais para uma leitura só
+private const val METROS_ENTRE_QUADROS = 8f // dos quadros que passaram durante a leitura, um a cada tantos metros é olhado, só para faixa
+private const val QUADROS_GUARDADOS = 6
+private const val PARTE_DA_LEITURA = 0.5 // esses quadros gastam até isso do tempo da última leitura: mais que isso atrasaria os outros problemas
 private const val CONF_DIRETA = 0.65f // acima disso basta um quadro; abaixo, 2 dos últimos 3
+private const val LISTRAS_CERTAS = 4 // de carro não há segunda foto: tantas listras medidas já confirmam a faixa, mesmo com menos certeza
 private const val CONF_SUJEIRA = 0.8f // entulho e lixo: olhados em toda foto, dá tempo de ver duas vezes, e a foto tremida engana uma
 private val SUJEIRA = setOf("entulho", "lixo")
 private const val RAIO_REPETIDO = 20.0 // m
-private const val FOLGA_CONTINUA = 5000L // ms sem ver até considerar que passou
+private const val FOLGA_CONTINUA = 5000L // ms sem ver até considerar que passou; em aparelho lento, três leituras
 private const val RAIO_CONTINUO = 60.0 // m
 const val DURACAO_DESTAQUE = 1600L // ms que a moldura fica na tela
 private const val MESMA_CENA = 0.65 // semelhança entre a foto analisada e o que a câmera mostra agora; fotos diferentes ficam abaixo disso
@@ -127,9 +132,13 @@ class MapeamentoService : LifecycleService(), LocationListener {
     private val contas = Executors.newSingleThreadExecutor { Thread(it).apply { priority = Thread.MIN_PRIORITY } }
     private val contando = AtomicBoolean(false)
     @Volatile private var contouEm = 0L
-    private val gravacao = Executors.newSingleThreadExecutor() // borrão e gravação: não param a análise
+    // borrão e gravação: com prioridade baixa não atrasam a análise
+    private val gravacao = Executors.newSingleThreadExecutor { Thread(it).apply { priority = Thread.MIN_PRIORITY } }
     private val captura = Executors.newSingleThreadExecutor() // câmera: não espera a IA
     private val analisando = AtomicBoolean(false)
+    private var ultimoOlhado = 0L // chegada do último quadro que foi, ou vai ser, olhado
+    private var msPassado = 0.0 // quanto custa olhar um desses quadros
+    private val passados = ArrayDeque<Passado>() // o que a câmera viu enquanto a IA olhava outra foto, com o carro andando
     private var flutuante: Flutuante? = null
     private var trava: PowerManager.WakeLock? = null
     private var orientacao: OrientationEventListener? = null
@@ -335,13 +344,48 @@ class MapeamentoService : LifecycleService(), LocationListener {
             Estado.ultimaImagem = quadro
             Estado.ultimaImagemEm = agora
             if (!Estado.iaPronta) return
-            if (!analisando.compareAndSet(false, true)) return
-            inicioAnalise = agora
             val pos = onde() // onde a foto foi tirada
+            if (!analisando.compareAndSet(false, true)) return guardarPassado(quadro, pos, agora)
+            inicioAnalise = agora
+            ultimoOlhado = agora
             analise.execute { analisar(quadro, pos) }
         } catch (e: Exception) {
             analisando.set(false)
             Log.w(TAG, "falha na captura", e)
+        }
+    }
+
+    private class Passado(val quadro: Bitmap, val pos: Onde?)
+
+    private fun velocidade() = Estado.posicao?.takeIf { it.hasSpeed() }?.speed
+
+    /** Guarda o quadro se o carro andou o bastante desde o último. Cheia a fila, sai o mais antigo. */
+    private fun guardarPassado(quadro: Bitmap, pos: Onde?, agora: Long) = synchronized(passados) {
+        val vel = velocidade() ?: return
+        if (vel < ANDANDO || (agora - ultimoOlhado) / 1000f * vel < METROS_ENTRE_QUADROS) return
+        ultimoOlhado = agora
+        if (passados.size == QUADROS_GUARDADOS) passados.removeFirst()
+        passados.addLast(Passado(quadro, pos))
+    }
+
+    /** Procura faixa de pedestre nos quadros que passaram durante a leitura. Os que chegarem agora ficam para a próxima vez. */
+    private fun olharPassados(modelo: Ia) {
+        val fila = synchronized(passados) { passados.toList().also { passados.clear() } }
+        val leitura = Estado.msUltima.toDouble()
+        val custo = if (msPassado > 0) msPassado else max(1.0, leitura / 3)
+        val cabem = min(fila.size, max(1, (PARTE_DA_LEITURA * leitura / custo).toInt()))
+        for (i in 0 until cabem) {
+            if (!Estado.rodando || Estado.pausado) return
+            val q = fila[((i + 0.5) * fila.size / cabem).toInt()] // espalhados pelo trecho
+            val inicio = SystemClock.elapsedRealtime()
+            val (achado, inteira) = modelo.olharFaixa(q.quadro)
+            if (achado != null) {
+                destacar(listOf(achado), q.quadro)
+                aplicarRegras(listOf(achado), q.quadro, q.pos, inteira)
+            } else if (inteira != null) conferirFaixa(inteira, q.quadro, q.pos)
+            historico["faixa"] = (historico["faixa"].orEmpty() + (achado != null)).takeLast(2)
+            val ms = (SystemClock.elapsedRealtime() - inicio).toDouble()
+            msPassado = if (msPassado > 0) (msPassado + ms) / 2 else ms
         }
     }
 
@@ -352,9 +396,9 @@ class MapeamentoService : LifecycleService(), LocationListener {
             val quando = System.currentTimeMillis()
             val vistosAgora = mutableSetOf<String>() // chaves
             val tipos = mutableSetOf<String>()
-            val parado = Estado.posicao?.let { it.hasSpeed() && it.speed < PARADO } == true
+            val vel = velocidade()
             val daFaixa = ArrayList<Achado>() // espera a análise acabar: aí já se sabe o que levar até o outro lado da rua
-            val r = modelo.analisar(quadro, parado) { achados ->
+            val r = modelo.analisar(quadro, vel != null && vel < PARADO, vel != null && vel >= ANDANDO) { achados ->
                 destacar(achados, quadro)
                 vistosAgora.addAll(achados.map { it.chave })
                 tipos.addAll(achados.map { it.tipo })
@@ -367,10 +411,10 @@ class MapeamentoService : LifecycleService(), LocationListener {
             for (c in r.olhados + vistosAgora) historico[c] = (historico[c].orEmpty() + (c in vistosAgora)).takeLast(2)
             Estado.msUltima = SystemClock.elapsedRealtime() - inicio
             Estado.analises++
-            val vel = Estado.posicao?.takeIf { it.hasSpeed() }?.speed?.toDouble()
-            val leitura = Leitura(quando, Estado.msUltima.toInt(), vel, bateria(), r.tempos, tipos.toList())
+            val leitura = Leitura(quando, Estado.msUltima.toInt(), vel?.toDouble(), bateria(), r.tempos, tipos.toList())
             gravacao.execute { runCatching { Leituras.guardar(this, leitura) }.onFailure { Log.w(TAG, "tempo da leitura não gravado", it) } }
             if (!Estado.appVisivel) Estado.analisesForaDaTela++
+            olharPassados(modelo)
         } catch (e: Exception) {
             Log.w(TAG, "falha na análise", e)
         } finally {
@@ -472,12 +516,14 @@ class MapeamentoService : LifecycleService(), LocationListener {
         if (pos == null) return
         for (a in achados) {
             // faixa com desgaste no limite também espera a segunda foto: a sombra de uma só pode enganar a medição
-            val basta = direto || (a.conf >= (if (a.chave in SUJEIRA) CONF_SUJEIRA else CONF_DIRETA) && a.tinta?.evidente != false)
+            val certa = a.conf >= (if (a.chave in SUJEIRA) CONF_SUJEIRA else CONF_DIRETA) ||
+                ((a.tinta?.listras ?: 0) >= LISTRAS_CERTAS && (velocidade() ?: 0f) >= ANDANDO)
+            val basta = direto || (certa && a.tinta?.evidente != false)
             if (!basta && historico[a.chave].orEmpty().none { it }) continue
             val agora = System.currentTimeMillis()
             val visto = vistos[a.tipo]
             // visto sem interrupção enquanto o carro anda também é o mesmo problema
-            val continuo = visto != null && agora - visto.quando < FOLGA_CONTINUA && perto(visto.registro, pos, RAIO_CONTINUO)
+            val continuo = visto != null && agora - visto.quando < max(FOLGA_CONTINUA, 3 * Estado.msUltima) && perto(visto.registro, pos, RAIO_CONTINUO)
             val igual = if (continuo) visto!!.registro
             else (hoje() + pendentes.values).find { it.tipo == a.tipo && perto(it, pos, RAIO_REPETIDO) }
             if (igual != null) {

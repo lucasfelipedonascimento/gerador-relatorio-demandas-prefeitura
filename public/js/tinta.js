@@ -24,12 +24,13 @@ const PENA = 0.04, EXPLICA = 0.7, VANTAGEM = 0.03, FIRME = 0.5;
 const CLARA = 0.06; // ao fundo, a listra tem de ser esta fração mais clara que os vãos dos dois lados
 const AJUSTES = [0, -0.05, 0.05, -0.1, 0.1]; // quanto o retângulo pode andar atrás da tinta, em distâncias entre listras
 const VAZIA = 0.2; // na ponta, listra quase sem tinta não se distingue de rua sem listra: fica fora
-const LARGURA_MINIMA = 90, ALTURA_MINIMA = 30; // px da faixa na foto: longe demais, a conta não vale
+const RESTO = [0.1, 0.75]; // tinta de uma listra quase apagada, que não chega a aparecer no perfil
+const LARGURA_MINIMA = 90, ALTURA_MINIMA = 30, ALTURA_EM_PE = 24; // px da faixa na foto: longe demais, a conta não vale; em pé: listras vistas do carro
 const LIMITE_MEDIA = 0.65, LIMITE_PIOR = 0.45; // abaixo de um deles, a faixa precisa de pintura
 const CERTA_MEDIA = 0.55, CERTA_PIOR = 0.35;
 const GASTA = 0.8, GASTA_CERTA = 0.9; // nota do classificador (faixa-estado.onnx)
 
-export const daParaMedir = (largura, altura) => largura >= LARGURA_MINIMA && altura >= ALTURA_MINIMA;
+export const daParaMedir = (largura, altura, andando = false) => largura >= LARGURA_MINIMA && altura >= (andando ? ALTURA_EM_PE : ALTURA_MINIMA);
 /** m: a medição e, em `gasta`, a nota do classificador. */
 export const precisaPintar = (m) => m.gasta >= GASTA || m.media < LIMITE_MEDIA || m.pior < LIMITE_PIOR;
 /** Listras sumidas que bastam para dizer que a faixa está apagada quando a medição do recorte não viu desgaste. */
@@ -404,7 +405,11 @@ export function medirTinta(rgb, area) {
     const pintados = [antes, depois].flatMap((x) => pontos(g.o + x * g.T + desvio.get(x), 0.7)).filter((i) => t[i]);
     if (vao.length < 30 || pintados.length < 10) continue;
     const chao = quantil(tons(vao), 0.5), contraste = Math.max(8, quantil(tons(pintados), 0.5) - chao), varia = (v) => quantil(tons(v), 0.9) - quantil(tons(v), 0.1);
-    if (Math.abs(quantil(tons(p), 0.5) - chao) < 0.35 * contraste && varia(p) < 1.8 * Math.max(6, varia(vao)) && fracao(p) < 0.25) listras.push({ n, centro, tinta: 0, sumiu: true });
+    if (Math.abs(quantil(tons(p), 0.5) - chao) < 0.35 * contraste && varia(p) < 1.8 * Math.max(6, varia(vao)) && fracao(p) < 0.25) { listras.push({ n, centro, tinta: 0, sumiu: true }); continue; }
+    // quase apagada: sobra um resto de tinta, e no que não é tinta se vê o asfalto, com uma ou outra mancha mais clara
+    const resto = AJUSTES.map((i) => { const q = pontos(centro + i * g.T, 0.8); return { centro: centro + i * g.T, q, tinta: fracao(q) }; }).reduce((a, b) => (b.tinta > a.tinta ? b : a));
+    const nua = resto.q.filter((i) => !t[i]);
+    if (resto.tinta >= RESTO[0] && resto.tinta < RESTO[1] && Math.abs(quantil(tons(nua), 0.5) - chao) < 0.35 * contraste && varia(nua) < Math.max(1.8 * Math.max(6, varia(vao)), 0.6 * contraste)) listras.push({ n, centro: resto.centro, tinta: resto.tinta });
   }
   while (listras.length && listras[0].tinta < VAZIA && !listras[0].sumiu) listras.shift();
   while (listras.length && listras.at(-1).tinta < VAZIA && !listras.at(-1).sumiu) listras.pop();

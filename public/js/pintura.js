@@ -6,6 +6,7 @@
  */
 export const G = 256;
 const SINAL_FAIXA = -3, PONTOS_FAIXA = 60;
+const ASFALTO_NA_LINHA = 0.05; // parte da linha que precisa ser asfalto para a rua ter começado
 const GG = G * G;
 
 /** Maior (1) ou menor (0) valor da vizinhança de um mapa de zeros e uns. */
@@ -135,6 +136,17 @@ export function lerPinturas(p) {
   return s;
 }
 
+/** Quanto da caixa [x, y, largura, altura], em fração do quadrado, é chão (asfalto, paralelepípedo, terra, calçada ou meio-fio). */
+export function parteChao(p, [x, y, l, a]) {
+  const ponto = (v) => Math.floor(v * G + 0.5), x0 = ponto(x), y0 = ponto(y), x1 = Math.max(ponto(x + l), x0 + 1), y1 = Math.max(ponto(y + a), y0 + 1);
+  let n = 0;
+  for (let j = Math.max(0, y0); j < Math.min(G, y1); j++) for (let i = Math.max(0, x0); i < Math.min(G, x1); i++) {
+    const k = j * G + i;
+    for (let c = 8; c < 13; c++) if (p[c * GG + k] > p[7 * GG + k]) { n++; break; }
+  }
+  return n / ((x1 - x0) * (y1 - y0));
+}
+
 /**
  * Há qualquer sinal de faixa de pedestre? Sem isso o detector de faixa, que é pesado, nem roda. O corte é baixo de
  * propósito: em 379 fotos com faixa achada pelo detector, deixou passar 376.
@@ -143,6 +155,20 @@ export function podeTerFaixa(p) {
   let n = 0;
   for (let i = 13 * GG; i < 14 * GG; i++) if (p[i] > SINAL_FAIXA && ++n >= PONTOS_FAIXA) return true;
   return false;
+}
+
+/** A altura, em fração do quadrado, em que o asfalto começa a aparecer: a rua ao longe. */
+export function comecoDaRua(p) {
+  for (let y = 0; y < G; y++) {
+    let n = 0;
+    for (let i = y * G; i < (y + 1) * G; i++) {
+      let maior = 7;
+      for (let c = 8; c < 13; c++) if (p[c * GG + i] > p[maior * GG + i]) maior = c;
+      if (maior === 8) n++;
+    }
+    if (n >= ASFALTO_NA_LINHA * G) return y / G;
+  }
+  return 0;
 }
 
 /** Quanto da caixa [x, y, largura, altura], em fração do quadrado, o modelo de pintura também vê como faixa de pedestre. */

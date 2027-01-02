@@ -33,6 +33,13 @@ private const val LIMIAR_SINAL = 0.5f
  * Mesmas regras do PWA (public/js/ia-worker.js). Se falhar, lança: foto sem passar por aqui não é salva.
  */
 object Rostos {
+    /** Borrar pode esperar; a IA que olha a rua, não: um núcleo só, sem girar à toa entre uma conta e outra. */
+    private val opcoes by lazy {
+        OrtSession.SessionOptions().apply {
+            setIntraOpNumThreads(1)
+            addConfigEntry("session.intra_op.allow_spinning", "0")
+        }
+    }
     private var sessao: OrtSession? = null
     private var sessaoPlaca: OrtSession? = null
     private var sessaoVeiculo: OrtSession? = null
@@ -76,7 +83,7 @@ object Rostos {
     /** Olha a foto inteira e em pedaços, para achar rostos pequenos. */
     private fun achar(context: Context, img: Bitmap): List<RectF> {
         val ambiente = OrtEnvironment.getEnvironment()
-        val modelo = sessao ?: ambiente.createSession(context.assets.open("rosto.onnx").use { it.readBytes() })
+        val modelo = sessao ?: ambiente.createSession(context.assets.open("rosto.onnx").use { it.readBytes() }, opcoes)
             .also { sessao = it }
         val janelas = mutableListOf(Rect(0, 0, img.width, img.height))
         if (max(img.width, img.height) > LADO) {
@@ -136,7 +143,7 @@ object Rostos {
     private fun acharPlacas(context: Context, img: Bitmap): List<RectF> {
         val ambiente = OrtEnvironment.getEnvironment()
         val modelo = sessaoPlaca
-            ?: ambiente.createSession(context.assets.open("placa-carro.onnx").use { it.readBytes() })
+            ?: ambiente.createSession(context.assets.open("placa-carro.onnx").use { it.readBytes() }, opcoes)
                 .also { sessaoPlaca = it }
         val t = (max(img.width, img.height) * 0.55).toInt()
         fun inicios(n: Int) = listOf(0, max(0, (n - t) / 2), max(0, n - t)).distinct()
@@ -204,7 +211,7 @@ object Rostos {
     }
 
     private fun abrir(context: Context, nome: String) =
-        OrtEnvironment.getEnvironment().createSession(context.assets.open(nome).use { it.readBytes() })
+        OrtEnvironment.getEnvironment().createSession(context.assets.open(nome).use { it.readBytes() }, opcoes)
 
     /** Caixas de um detector de uma classe, a partir da nota mínima. A foto inteira é esticada para 640 px. */
     private fun achadasEm(modelo: OrtSession, img: Bitmap, minima: Float): List<RectF> {
