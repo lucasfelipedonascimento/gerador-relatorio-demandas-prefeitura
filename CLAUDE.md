@@ -27,7 +27,7 @@ Instalação e uso: `README.md` e `mobile/README.md`. Modelos, cortes e licença
 - Se ele pedir para mexer o mouse a cada 4 minutos, continuar por 2 horas depois de terminar.
 
 ## Situação em 01/01/2027
-Branch `app-android-expo`. A `main` ainda não tem a lombada nem nada do que está abaixo. O painel da
+Branch `app-android-expo`, já juntada à `main` em 02/01/2027, com tudo o que está abaixo. O painel da
 prefeitura, protótipo com dados em memória, está na branch `painel-prefeitura`.
 
 **Pronto nos dois apps:**
@@ -46,8 +46,37 @@ prefeitura, protótipo com dados em memória, está na branch `painel-prefeitura
 **As duas colunas têm de dar o mesmo resultado.** Mudou uma, mude a outra e compare.
 
 **Testado:** só no computador. Web no Chrome com câmera simulada; Kotlin comparado com a web (diferenças
-só de arredondamento; a foto 107 varia). O APK compila e está assinado, mas **nunca foi aberto**.
+só de arredondamento; a foto 107 varia). O APK foi aberto em 01/01/2027 só no emulador, no PC de mesa (Windows), com ajustes no
+aparelho virtual para o código ARM rodar: abre, mapeia, mostra a rua e registra. Leitura de 2,6 s andando sem achado e de
+5 a 6 s com achado; **não é o tempo de um celular**, porque o código ARM é traduzido.
 Nada desta etapa foi testado em celular nem na rua.
+
+**Mudado em 02/01/2027, testado no emulador e em fotos, não no celular:**
+- Borrar rostos e placas de carro não disputa mais com a IA: um núcleo e prioridade baixa (`Rostos.kt`); na web, worker à parte (`ia.js`).
+  Na web, registrar também não segura mais a próxima leitura.
+- O mesmo problema visto sem parar vale como um só por 5 s ou por três leituras, o que for maior (`FOLGA_CONTINUA`).
+- Telemetria da Microsoft do ONNX Runtime desligada (`AndroidManifest.xml`, `Ia.kt`).
+- Lixo ou entulho em cima de faixa: cai se metade da mancha está numa faixa do detector (nota 0,25 ou mais) com 2 listras medidas
+  (`semFaixa`). O detector só roda a mais quando há mancha. Antes só o modelo de pintura protegia, e faixa que ele não via virava lixo.
+- Placa danificada: caixa com metade ou mais no chão não é placa (`parteChao`, `PLACA_NO_CHAO`).
+- `placa.onnx` trocado (`achar_placa6`, no notebook): treinado com tampas de bueiro e com placas danificadas, caídas e pichadas. Fora do treino,
+  tampa vista como placa cai de 101 para 5 em 486 e placa danificada achada sobe de 411 para 455 em 535; fotos com alarme nas bases gerais
+  sobem de 77 para 87 em 1006. Nas 218 fotos de prova nenhum acerto se perdeu, e com ele a regra `PLACA_NO_CHAO` não muda mais nada nelas
+  (ficou por segurança). Uma tentativa anterior, só com as tampas, perdia placa danificada.
+- Mato precisa de um mínimo de verde (`MATO_VERDE`). Lixo ou entulho é decidido pela soma das notas da mancha (`parteEntulho`); na dúvida
+  (`NA_DUVIDA`) a cena vista de perto desempata.
+- Alagamento: nunca em foto quase toda de piso seco (`PISO_SECO`), e sempre espera a segunda leitura. Não há foto de alagamento de verdade para
+  saber quanto se perde.
+- Buraco e rachadura só com metade da caixa no chão (`DANO_NO_CHAO`). **Não resolve o painel do carro**, que o modelo lê como asfalto.
+- Andando a 5 m/s ou mais (`ANDANDO`), com a foto em pé, o detector de faixa olha só uma tira da rua (`tiraDaRua`): em 130 fotos de carro
+  fora do treino achou 40 de 60 faixas, contra 34, com os mesmos 2 alarmes falsos (letras pintadas no chão). Com a foto deitada a tira piora, e não é usada.
+- Os quadros que passam durante a leitura, um a cada 8 m, também são olhados, só para faixa (`olharFaixa`, `guardarPassado`).
+  Gastam no máximo metade do tempo da última leitura (`PARTE_DA_LEITURA`): sem esse teto, num celular de 2 s por leitura, as leituras
+  completas ficavam a 7 s uma da outra (conta, não medição).
+- Andando, 4 listras medidas com desgaste claro registram a faixa numa foto só, mesmo com certeza entre 0,5 e 0,65 (`LISTRAS_CERTAS`): a 50 km/h
+  não há segunda foto. Em 67 fotos públicas sem faixa, nenhum alarme falso teve mais de 3 listras.
+- Pedaços vizinhos da mesma faixa são medidos juntos (`mesmaFaixa`), e a listra quase apagada no meio entra na conta (`RESTO`).
+- Medido no emulador sem tradução ARM, no PC: leitura de 0,6 s sem achado e 0,9 s com achado, também logo após registrar.
 
 **Como funciona hoje:**
 - Toda foto passa por buraco/rachadura, pintura e descarte. O detector de faixa só roda se a pintura vê algum sinal de faixa
@@ -76,13 +105,28 @@ Nada desta etapa foi testado em celular nem na rua.
   a 0,80 m, no mínimo 3 m). Vale só no Brasil: foto de fora serve para medir alarme falso.
 - Linha gasta não mostra porcentagem, porque a linha gasta também sai com 98%.
 
+- **Simulação a 50 km/h** no emulador (vídeo feito de uma foto só, umas 14 passagens por teste): o app do fim da manhã registrou a faixa em 0 a 1; o de
+  15h14, em 10, 11 e 12, com leitura de 0,7 a 0,9 s. Logo depois de o aparelho lento ligar, 3 em 47 s. Nas 21 cenas de todos os problemas, 17 certas.
+- Em aparelho muito lento a gravação (prioridade mínima) fica para trás e acumula registros na memória. Encerrar espera gravar tudo; só se perde se
+  o sistema matar o app antes.
+
+**Teste real no carro, 02/01/2027, a 50 km/h, com o APK de 01/01/2027:** de umas 4 faixas gastas achou 1, mediu só metade de outra e marcou
+rachadura no painel do carro. As faixas têm correção acima, ainda sem prova no celular. O painel está em aberto: a ideia é ignorar o que fica
+parado na imagem com o carro andando. A posição do celular muda, então não vale supor onde o painel aparece.
+
 **Limites conhecidos:**
 - Listra sumida do outro lado só foi confirmada em uma rua (fotos 120 a 123). Vista de carro, com as
-  listras em pé na foto, a faixa não é completada.
+  listras em pé na foto, a conta que completa a faixa não roda: vale o que o detector e os pedaços vizinhos mostram.
 - Prefeitura ou DNIT/DER perto de rodovia: marginal paralela à rodovia ainda é decidida só pela distância (25 m). Quem
   atravessa a rodovia a pé e registra um problema na pista dela recebe a sugestão de Prefeitura.
 - Ciclofaixa quase sem validação (8 fotos). Linha sem nenhuma foto de João Pessoa.
-- Buraco em paralelepípedo e terra falha, e às vezes aparece em galho ou objeto na sarjeta.
+- Buraco: 2 de 14 nas fotos do usuário que o modelo nunca viu (as outras 12 com buraco estavam no treino do `vias.onnx`, e acertar
+  nelas não prova nada). O principal motivo é paralelepípedo, e não há fotos dele nas bases.
+- O `pintura.onnx` viu no treino o piso de 98 fotos do usuário: regra que usa o piso precisa de prova em outras fotos.
+- À noite, o meio-fio claro pode ser contado como mais uma listra da faixa. Tirar o piso de fora da rua da medição foi testado e não resolve.
+- Placa caída no chão: só há uma foto de prova; o modelo de 02/01/2027 acha quatro placas nela, e o anterior achava uma.
+- Galhos: o treino de 02/01/2027 não melhorou e o `descarte.onnx` ficou o mesmo. Galho verde recém-cortado sai como mato; faltam fotos.
+- O borrão de rosto às vezes pega lixo ou pedra (corte baixo de propósito, para não mostrar rosto).
 - Nas fotos do usuário: entulho e lixo 64 de 70, galhos 7 de 14, mato 12 de 19 (chão de terra e folha seca às vezes passam por mato),
   pichação 4 de 4. Foto tremida pode virar lixo; letra em muro distante não é vista.
 - Há licenças de fotos de treino a confirmar antes de publicar (`public/modelos/LEIAME.md`).
@@ -94,7 +138,7 @@ Nada desta etapa foi testado em celular nem na rua.
 3. Fotos de linhas e ciclofaixas de João Pessoa, e de faixas falhadas em outras ruas.
 4. Depois: bueiro, alagamento e calçada.
 5. Gravidade do buraco (leve, média, grave): os limites quem define é o usuário.
-6. Antes de publicar: licenças, iPhone, Vercel e assinatura própria do APK (hoje é a de depuração).
+6. Antes de publicar: licenças e créditos das fotos dentro do app (na apresentação à prefeitura eles vão nos slides), iPhone, Vercel e assinatura própria do APK (hoje é a de depuração).
 7. Médio a longo prazo, só anotado (não começar sem ele pedir): identificar mato alto ou árvore que precisa de poda em
    propriedade particular, para a prefeitura notificar o responsável e, se não for atendida, multar.
 
@@ -118,6 +162,8 @@ Depois de copiar a pasta de treino:
   `npx expo prebuild -p android`; depois, em `mobile/android`:
   `./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a --max-workers=2`.
   Precisa de JDK 21 e do Android SDK. Os modelos vêm direto de `public/modelos`.
+- No Windows o caminho do projeto é longo demais para o APK (limite de 260 letras): compilar em uma cópia de caminho bem curto, com
+  `public/modelos` e `public/dados` ao lado (181 MB só com `arm64-v8a`; `x86_64` só serve ao emulador), e `buildStagingDirectory` também curto. Sem `public/dados` o app diz "Fora da área coberta".
 - Conferir: `npx tsc --noEmit` em `mobile`; `node --check` nos arquivos de `public/js`.
 - Mudou modelo: aumentar `PESADOS` em `public/sw.js`. Mudou o resto do site: aumentar `APP`.
 - Teste ou treino demorado: `venv/bin/python scripts/frio.py comando`, na pasta de treino. Pausa em 75 °C;

@@ -19,6 +19,7 @@ import kotlin.math.sin
  */
 const val G = 256
 private const val SINAL_FAIXA = -3f
+private const val ASFALTO_NA_LINHA = 0.05 // parte da linha que precisa ser asfalto para a rua ter começado
 private const val PONTOS_FAIXA = 60
 private const val GG = G * G
 // linha: área mínima e a partir de quanto a saída "gasta" vale. A quantidade de tinta não serve: a linha gasta de verdade sai quase cheia
@@ -220,6 +221,35 @@ fun podeTerFaixa(p: FloatArray): Boolean {
     var n = 0
     for (i in 13 * GG until 14 * GG) if (p[i] > SINAL_FAIXA && ++n >= PONTOS_FAIXA) return true
     return false
+}
+
+/** A altura, em fração do quadrado, em que o asfalto começa a aparecer: a rua ao longe. */
+fun comecoDaRua(p: FloatArray): Float {
+    for (y in 0 until G) {
+        var n = 0
+        for (i in y * G until (y + 1) * G) {
+            var maior = 7
+            for (c in 8 until 13) if (p[c * GG + i] > p[maior * GG + i]) maior = c
+            if (maior == 8) n++
+        }
+        if (n >= ASFALTO_NA_LINHA * G) return y / G.toFloat()
+    }
+    return 0f
+}
+
+/** Quanto da caixa (x, y, largura, altura em fração do quadrado) é chão (asfalto, paralelepípedo, terra, calçada ou meio-fio). */
+fun parteChao(p: FloatArray, x: Float, y: Float, l: Float, a: Float): Double {
+    fun ponto(v: Float) = floor(v * G + 0.5).toInt()
+    val x0 = ponto(x)
+    val y0 = ponto(y)
+    val x1 = max(ponto(x + l), x0 + 1)
+    val y1 = max(ponto(y + a), y0 + 1)
+    var n = 0
+    for (j in max(0, y0) until min(G, y1)) for (i in max(0, x0) until min(G, x1)) {
+        val k = j * G + i
+        if ((8 until 13).any { p[it * GG + k] > p[7 * GG + k] }) n++
+    }
+    return n / ((x1 - x0) * (y1 - y0)).toDouble()
 }
 
 /** Quanto da caixa (x, y, largura, altura em fração do quadrado) o modelo de pintura também vê como faixa de pedestre. */

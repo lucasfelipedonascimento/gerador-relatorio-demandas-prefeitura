@@ -2,12 +2,13 @@
 import * as ort from '/vendor/ort/ort.wasm.min.mjs';
 import { FOLGA, N, daParaMedir, medirTinta, pintar, precisaPintar, reduzir } from '/js/tinta.js';
 import { LADO_MINIMO } from '/js/faixa-inteira.js';
-import { G, lerPinturas, parteFaixa, podeTerFaixa } from '/js/pintura.js';
+import { G, comecoDaRua, lerPinturas, parteChao, parteFaixa, podeTerFaixa } from '/js/pintura.js';
 import { daParaContornar, mapearDano } from '/js/dano.js';
-import { confirmarCena, juntarManchas, juntarQuadrados, lerDescarte, lerPichacao, talvezPichacao } from '/js/descarte.js';
+import { confirmarCena, juntarManchas, juntarQuadrados, lerDescarte, lerPichacao, parteEntulho, talvezPichacao, verdeDe } from '/js/descarte.js';
 
 ort.env.wasm.wasmPaths = '/vendor/ort/';
-ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, Math.max(1, (navigator.hardwareConcurrency || 2) - 1)) : 1;
+// borrar pode esperar; a IA que olha a rua, não: o worker que só borra usa um núcleo (ia.js)
+ort.env.wasm.numThreads = self.name === 'borrar' ? 1 : self.crossOriginIsolated ? Math.min(4, Math.max(1, (navigator.hardwareConcurrency || 2) - 1)) : 1;
 
 const LADO = 640, LADO_CENA = 224;
 const MESMO = 0.6; // parte da caixa menor coberta pela outra para as duas serem o mesmo problema
@@ -17,9 +18,23 @@ const LIMIAR_CENA = 0.6;
 const VIAS = { tipos: ['buraco', 'rachadura'], cortes: [0.53, 0.5], soRua: true };
 // acha qualquer faixa de pedestre; quem diz se está apagada é o classificador, com a medição de tinta (tinta.js)
 const FAIXA = { tipos: ['faixa'], cortes: [0.5], soRua: true };
+// listras medidas que bastam para dizer que a mancha de lixo é tinta de faixa, mesmo com nota baixa e sem o modelo de pintura ver
+const FAIXA_FRACA = { ...FAIXA, cortes: [0.25] }, LISTRAS_DE_FAIXA = 2;
+// placa fica em pé: caixa com esta parte de chão não é placa (os erros tinham 0,70 ou mais; as placas, 0,33 ou menos)
+const PLACA_NO_CHAO = 0.5;
+// buraco e rachadura ficam no chão: risco no painel do carro não conta (os de verdade tinham 0,91 ou mais de chão)
+const DANO_NO_CHAO = 0.5;
 // segunda opinião da faixa: com nota menor que FAIXA_CERTA, o modelo de pintura também tem de ver faixa nesta parte da caixa
 const FAIXA_CERTA = 0.7, FAIXA_PARTE = 0.1;
+// do carro, a faixa sai em pedaços, e os dos lados com nota baixa: valem se estão na mesma linha de um pedaço certo
+const FAIXA_LADOS = { ...FAIXA, cortes: [0.2] }, LINHA_TORTA = 0.35, ALTURA_PARECIDA = 0.6, VAO_ENTRE_LADOS = 3; // em alturas da faixa
+// do carro, com a foto em pé, o detector de faixa olha só esta parte do quadrado, a partir de um pouco acima de onde a rua
+// começa: vê de mais longe. Com a foto deitada, que já chega esticada a ele, a tira acha menos
+const TIRA = 0.5, ACIMA_DA_RUA = 0.06;
 const LADO_PINTURA = 512; // linhas, ciclofaixa, lombada, piso e a segunda opinião da faixa (pintura.js)
+const NA_DUVIDA = 0.1; // lixo ou entulho: com o contorno a menos disso do meio, a vista de perto ajuda a decidir
+// o alagamento só a cena vê, e chão tremido ou com sombra a engana: com esta parte de piso seco na foto, não é
+const PISO_SECO = 0.9, QUASE = 0.64;
 const CONFERIDAS = 3, FOLGA_MANCHA = 1.15, NADA = 0.5; // a mancha de lixo ou entulho com chance de não ser nada a partir daí sai
 const LIMIAR_TRAVA = 0.4; // pessoa, bicicleta e moto: o que está dentro delas não é pichação
 // placa em duas etapas (experimental): um modelo acha a placa, outro diz se o recorte está danificado
@@ -45,10 +60,11 @@ function tensor(ctx, lado, media, desvio) {
 /**
  * Detector de várias classes. Um achado por classe: a caixa mais forte e, em `outras`, as demais do mesmo tipo
  * na mesma foto, como um segundo buraco.
- * A imagem é esticada para 640 px, como no treino. Com `soRua`, em foto em pé olha só o quadrado de baixo.
+ * A imagem é esticada para 640 px, como no treino. Com `soRua`, em foto em pé olha só o quadrado de baixo; com `tira`
+ * ([topo, altura] em pontos), só essa parte.
  */
-async function detectar(sessao, img, { tipos, cortes, soRua }) {
-  const alto = soRua ? Math.min(img.height, img.width) : img.height, topo = img.height - alto;
+async function detectar(sessao, img, { tipos, cortes, soRua }, tira = null) {
+  const quadro = soRua ? Math.min(img.height, img.width) : img.height, [topo, alto] = tira || [img.height - quadro, quadro];
   telaDet.drawImage(img, 0, topo, img.width, alto, 0, 0, LADO, LADO);
   const { notas, caixas } = await correr(sessao, { images: tensor(telaDet, LADO, [0, 0, 0], [1, 1, 1]) }); // notas: [1, n, classes]
   return tipos.flatMap((tipo, c) => {
@@ -87,6 +103,12 @@ async function segmentar(sessao, img, [x, y, largura, altura]) {
   const rgb = reduzir(tela.getImageData(0, 0, largura, altura).data, largura, altura);
   const { area } = await correr(sessao, { images: new ort.Tensor('float32', rgb, [1, 3, N, N]) });
   return { rgb, area: area.data };
+}
+
+/** O buraco ou a rachadura só com as caixas que estão no chão. */
+function soNoChao(img, achado, p) {
+  const boas = [achado.caixa, ...achado.outras].map((caixa, i) => ({ caixa, nota: achado.notas[i] })).filter(({ caixa }) => parteChao(p, noQuadrado(img, caixa)) >= DANO_NO_CHAO);
+  return boas.length ? [{ ...achado, conf: boas[0].nota, caixa: boas[0].caixa, outras: boas.slice(1).map((b) => b.caixa), notas: boas.map((b) => b.nota) }] : [];
 }
 
 /** Põe no buraco ou na rachadura o desenho do contorno de cada caixa. Longe demais, fica só a caixa. */
@@ -131,16 +153,38 @@ async function emAchados(img, manchas) {
 
 const ehSujeira = (a) => a.tipo === 'lixo' || a.tipo === 'entulho';
 
-/** Segunda conferência de lixo e entulho: olha de perto as maiores manchas e tira as que não parecem nada. */
-async function conferir(img, manchas) {
+/** Tira as manchas de lixo e entulho que são a tinta de uma faixa de pedestre. Só roda quando há mancha dessas. */
+async function semFaixa(img, sujas) {
+  const [achado] = sujas.length ? await detectar(faixa, img, FAIXA_FRACA) : [];
+  for (const caixa of achado ? [achado.caixa, ...achado.outras] : []) {
+    const [x, y, l, a] = noQuadrado(img, caixa);
+    const dentro = (i) => { const px = (i % G + 0.5) / G, py = (Math.floor(i / G) + 0.5) / G; return px >= x && px <= x + l && py >= y && py <= y + a; };
+    const fora = sujas.filter((m) => m.l.filter(dentro).length < m.l.length / 2);
+    if (fora.length === sujas.length || !daParaMedir(caixa[2] * img.width, caixa[3] * img.height)) continue;
+    const { rgb, area } = await segmentar(areaFaixa, img, comFolga(img, caixa));
+    if (medirTinta(rgb, area)?.listras >= LISTRAS_DE_FAIXA) sujas = fora;
+  }
+  return sujas;
+}
+
+/**
+ * Segunda conferência de lixo e entulho: olha de perto as maiores manchas e tira as que não parecem nada. Com `d`, a saída
+ * do descarte.onnx, decide também qual dos dois é; sem ela o contorno é fraco, e fica o tipo que a cena deu.
+ */
+async function conferir(img, manchas, d) {
   const certas = manchas.filter((m) => !ehSujeira(m)), topo = img.height - Math.min(img.height, img.width);
-  for (const m of manchas.filter(ehSujeira).slice(0, CONFERIDAS)) {
+  for (const m of (await semFaixa(img, manchas.filter(ehSujeira))).slice(0, CONFERIDAS)) {
     const [x, y, l, a] = doQuadrado(img, m.caixa), lado = Math.max(l * img.width, a * img.height) * FOLGA_MANCHA;
     const x1 = Math.max(0, Math.floor((x + l / 2) * img.width - lado / 2)), y1 = Math.max(topo, Math.floor((y + a / 2) * img.height - lado / 2));
     const x2 = Math.min(img.width, Math.ceil((x + l / 2) * img.width + lado / 2)), y2 = Math.min(img.height, Math.ceil((y + a / 2) * img.height + lado / 2));
     telaCena.drawImage(img, x1, y1, x2 - x1, y2 - y1, 0, 0, LADO_CENA, LADO_CENA);
     const e = (await correr(cena, { pixel_values: tensor(telaCena, LADO_CENA, MEDIA, DESVIO) })).image_embeds.data;
-    if (chanceNaCena(e, Math.hypot(...e), 'nada') < NADA) certas.push(m);
+    const chance = (classe) => chanceNaCena(e, Math.hypot(...e), classe), entulho = chance('entulho');
+    if (chance('nada') >= NADA) continue;
+    if (!d) { certas.push(m); continue; }
+    let parte = parteEntulho(m.l, d);
+    if (Math.abs(parte - 0.5) < NA_DUVIDA) parte = (parte + entulho / (entulho + chance('lixo'))) / 2;
+    certas.push({ ...m, tipo: parte >= 0.5 ? 'entulho' : 'lixo' });
   }
   return certas;
 }
@@ -150,7 +194,8 @@ async function conferir(img, manchas) {
  * fraco. `d`, `manchas` e `vistos`: o que ele já respondeu, leu e entregou nesta foto.
  */
 async function olharCena(img, { p, d, manchas, vistos }) {
-  const achados = await classificarCena(img), suspeito = achados.find(ehSujeira);
+  const seco = parteChao(p, [0, 0, 1, 1]) >= PISO_SECO;
+  const achados = (await classificarCena(img)).filter((a) => a.tipo !== 'alagamento' || !seco).map((a) => (a.tipo === 'alagamento' ? { ...a, conf: Math.min(QUASE, a.conf) } : a)), suspeito = achados.find(ehSujeira);
   const fracas = suspeito && !manchas.some(ehSujeira) ? await emAchados(img, await conferir(img, confirmarCena(d, p, suspeito.tipo, suspeito.conf))) : [];
   return [...fracas, ...achados.filter((a) => !ehSujeira(a) && vistos.every((v) => v.tipo !== a.tipo))].map((a) => ({ ...a, daCena: true }));
 }
@@ -183,19 +228,35 @@ async function acharPinturas(img, p) {
  * Faixas de pedestre (experimental). `achado`: as que precisam de pintura, a mais gasta primeiro. `inteira`: o que
  * faixa-worker.js precisa para levar a faixa até o outro lado da rua, com a medição certa das listras que faltam.
  */
-async function acharFaixas(img, p) {
-  const [achado] = await detectar(faixa, img, FAIXA);
-  const medidas = [];
-  for (const [i, caixa] of (achado ? [achado.caixa, ...achado.outras] : []).entries()) {
-    if (achado.notas[i] < FAIXA_CERTA && parteFaixa(p, noQuadrado(img, caixa)) < FAIXA_PARTE) continue; // seta, zebrado
-    if (!daParaMedir(caixa[2] * img.width, caixa[3] * img.height)) continue; // longe demais
-    const recorte = comFolga(img, caixa);
-    const { rgb, area } = await segmentar(areaFaixa, img, recorte);
-    const medida = medirTinta(rgb, area);
-    if (!medida) continue;
+async function acharFaixas(img, p, andando) {
+  const [achado] = await detectar(faixa, img, FAIXA_LADOS, andando && img.height > img.width ? tiraDaRua(img, p) : null);
+  let medidas = [];
+  const medir = async (caixa) => {
+    const recorte = comFolga(img, caixa), { rgb, area } = await segmentar(areaFaixa, img, recorte), medida = medirTinta(rgb, area);
+    if (!medida) return null;
     const { mapa, grade, ...tinta } = medida;
-    tinta.gasta = await chanceDeDano(estadoFaixa, img, [caixa[0], caixa[1], caixa[0] + caixa[2], caixa[1] + caixa[3]]);
-    medidas.push({ caixa, tinta, mapa, grade, recorte, conf: achado.notas[i] });
+    return { caixa, tinta, mapa, grade, recorte };
+  };
+  const lados = [];
+  for (const [i, caixa] of (achado ? [achado.caixa, ...achado.outras] : []).entries()) { // da maior nota para a menor
+    const nota = achado.notas[i];
+    if (nota < FAIXA.cortes[0]) { lados.push(caixa); continue; }
+    if (nota < FAIXA_CERTA && parteFaixa(p, noQuadrado(img, caixa)) < FAIXA_PARTE) continue; // seta, zebrado
+    if (!daParaMedir(caixa[2] * img.width, caixa[3] * img.height, andando)) continue; // longe demais
+    const m = await medir(caixa);
+    if (!m) continue;
+    m.tinta.gasta = await chanceDeDano(estadoFaixa, img, [caixa[0], caixa[1], caixa[0] + caixa[2], caixa[1] + caixa[3]]);
+    medidas.push({ ...m, conf: nota });
+  }
+  for (const m of [...medidas]) { // os pedaços da mesma faixa são medidos de novo juntos, se assim aparecem mais listras
+    if (!medidas.includes(m)) continue;
+    const iguais = medidas.filter((o) => o !== m && mesmaFaixa(m.caixa, o.caixa, img)), todas = [m.caixa, ...iguais.map((o) => o.caixa), ...lados.filter((l) => mesmaFaixa(m.caixa, l, img))];
+    if (todas.length < 2) continue;
+    const x = Math.min(...todas.map((c) => c[0])), y = Math.min(...todas.map((c) => c[1]));
+    const junta = await medir([x, y, Math.max(...todas.map((c) => c[0] + c[2])) - x, Math.max(...todas.map((c) => c[1] + c[3])) - y]);
+    if (!junta || junta.tinta.listras <= Math.max(m.tinta.listras, ...iguais.map((o) => o.tinta.listras))) continue;
+    junta.tinta.gasta = Math.max(m.tinta.gasta, ...iguais.map((o) => o.tinta.gasta));
+    medidas = medidas.filter((o) => !iguais.includes(o)).map((o) => (o === m ? { ...junta, conf: m.conf } : o));
   }
   if (!medidas.length) return {};
   const gastas = medidas.filter((m) => precisaPintar(m.tinta)).sort((a, b) => b.tinta.gasta - a.tinta.gasta);
@@ -209,6 +270,18 @@ async function acharFaixas(img, p) {
       tinta: principal.tinta, marca: await desenharMarca(img, gastas),
     },
   };
+}
+
+/** [topo, altura] em pontos da foto: a tira da rua que o detector de faixa olha com o carro andando. */
+function tiraDaRua(img, p) {
+  const lado = Math.min(img.height, img.width), alto = Math.round(lado * TIRA);
+  return [Math.max(0, Math.min(img.height - alto, img.height - lado + Math.round((comecoDaRua(p) - ACIMA_DA_RUA) * lado))), alto];
+}
+
+/** Dois pedaços lado a lado da mesma faixa: na mesma linha da foto, com altura parecida e perto um do outro. */
+function mesmaFaixa([x, y, l, a], [x2, y2, l2, a2], img) {
+  const alta = Math.max(a, a2), vao = (Math.max(x, x2) - Math.min(x + l, x2 + l2)) * img.width;
+  return Math.abs(y + a / 2 - y2 - a2 / 2) <= LINHA_TORTA * alta && Math.min(a, a2) >= ALTURA_PARECIDA * alta && vao <= VAO_ENTRE_LADOS * alta * img.height;
 }
 
 /** O quadrado de baixo da foto e as contas da medição, na escala em que faixa-inteira.js trabalha. */
@@ -288,7 +361,7 @@ async function chanceDeDano(sessao, img, q) {
 }
 
 /** Placas de trânsito danificadas (experimental). Olha cada placa achada; a de maior chance de dano vem primeiro. */
-async function acharPlacaDanificada(img) {
+async function acharPlacaDanificada(img, p) {
   const { notas, caixas } = await rodarEsticada(placa, img);
   const candidatas = [...notas.data.keys()].filter((i) => notas.data[i] >= LIMIAR_PLACA)
     .sort((a, b) => notas.data[b] - notas.data[a]);
@@ -299,6 +372,7 @@ async function acharPlacaDanificada(img) {
     const q = [Math.max(cx - cw / 2, 0), Math.max(cy - ch / 2, 0), Math.min(cx + cw / 2, 1), Math.min(cy + ch / 2, 1)];
     if (vistas.some((o) => sobreposicao(q, o) >= 0.5)) continue; // a mesma placa de novo
     vistas.push(q);
+    if (parteChao(p, noQuadrado(img, [q[0], q[1], q[2] - q[0], q[3] - q[1]])) >= PLACA_NO_CHAO) continue; // asfalto tremido ou sarjeta
     const conf = await chanceDeDano(estadoPlaca, img, q);
     if (conf >= LIMIAR_DANO) danificadas.push({ conf, caixa: [q[0], q[1], q[2] - q[0], q[3] - q[1]] });
   }
@@ -463,23 +537,30 @@ let vez = 0; // de quem é a vez no revezamento
 const REVEZAM = [
   { tipos: () => [...new Set(frases.classes), 'entulho', ...novos.tipos.map((t) => t.tipo)].map((t) => `cena:${t}`), rodar: olharCena },
   { tipos: () => ['pichacao'], rodar: (img, { chao }) => acharPichacao(img, chao) },
-  { tipos: () => ['placa'], rodar: async (img) => [await acharPlacaDanificada(img)] },
+  { tipos: () => ['placa'], rodar: async (img, { p }) => [await acharPlacaDanificada(img, p)] },
 ];
+
+/** Só a faixa de pedestre, num quadro que a câmera viu enquanto a IA olhava outro: no carro ela fica à vista por pouco mais de um segundo. */
+async function olharFaixa(imagem) {
+  const p = (await correr(pintura, { images: quadrado(imagem, imagem.height - Math.min(imagem.height, imagem.width)) })).pintura.data;
+  const { achado, inteira } = podeTerFaixa(p) ? await acharFaixas(imagem, p, true) : {};
+  return { achados: achado ? [achado] : [], olhados: ['faixa'], inteira };
+}
 
 /**
  * O que está no chão e passa depressa (buraco, rachadura, faixa, linhas, lombada, entulho, lixo, galhos e mato) é
  * procurado em toda foto. O resto se reveza, um por foto, ou dois com o celular parado. olhados: os tipos que esta foto poderia mostrar.
  */
-async function olhar(imagem, parado) {
+async function olhar(imagem, parado, andando) {
   const chao = quadrado(imagem, imagem.height - Math.min(imagem.height, imagem.width));
-  const p = (await correr(pintura, { images: chao })).pintura.data, doAsfalto = await detectar(vias, imagem, VIAS);
+  const p = (await correr(pintura, { images: chao })).pintura.data, doAsfalto = (await detectar(vias, imagem, VIAS)).flatMap((a) => soNoChao(imagem, a, p));
   let buraco = doAsfalto.find((a) => a.tipo === 'buraco');
   let rachadura = doAsfalto.find((a) => a.tipo === 'rachadura');
   if (rachadura && await ehParalelepipedo(imagem)) rachadura = undefined;
   if (buraco) buraco = await contornar(imagem, buraco);
   if (rachadura) rachadura = await contornar(imagem, rachadura);
-  const { achado: apagada, inteira } = parado || podeTerFaixa(p) ? await acharFaixas(imagem, p) : {}, pinturas = await acharPinturas(imagem, p);
-  const d = (await correr(descarte, { images: chao })).descarte.data, manchas = lerDescarte(d, p), vistos = await emAchados(imagem, await conferir(imagem, manchas));
+  const { achado: apagada, inteira } = parado || podeTerFaixa(p) ? await acharFaixas(imagem, p, andando) : {}, pinturas = await acharPinturas(imagem, p);
+  const d = (await correr(descarte, { images: chao })).descarte.data, manchas = lerDescarte(d, p, verdeDe(chao.data)), vistos = await emAchados(imagem, await conferir(imagem, manchas, d));
   const olhados = ['buraco', 'rachadura', 'faixa', 'linha', 'ciclofaixa', 'lombada', 'entulho', 'lixo', 'poda', 'mato'], resto = [...vistos];
   for (let i = 0; i < (parado ? 2 : 1); i++) {
     const r = REVEZAM[vez++ % REVEZAM.length];
@@ -489,7 +570,7 @@ async function olhar(imagem, parado) {
   return { achados: [buraco, apagada, rachadura, ...pinturas, ...resto].filter(Boolean), olhados, inteira };
 }
 
-async function atender({ id, acao, imagem, parado }) {
+async function atender({ id, acao, imagem, parado, andando, soFaixa }) {
   try {
     if (acao === 'carregar') {
       const lido = Array(12).fill(0), total = 125.1e6; // tamanho somado dos doze modelos
@@ -520,8 +601,8 @@ async function atender({ id, acao, imagem, parado }) {
       descarte = await ort.InferenceSession.create(i, { executionProviders: ['wasm'] });
       veiculo = await ort.InferenceSession.create(v, { executionProviders: ['wasm'] });
       pintura = await ort.InferenceSession.create(l, { executionProviders: ['wasm'] });
-      rosto ??= await ort.InferenceSession.create('/modelos/rosto.onnx', { executionProviders: ['wasm'] });
-      placaCarro ??= await ort.InferenceSession.create('/modelos/placa-carro.onnx', { executionProviders: ['wasm'] });
+      // quem borra é outro worker (ia.js): aqui só se garante a cópia para usar sem internet
+      await Promise.all(['rosto', 'placa-carro'].map((x) => fetch(`/modelos/${x}.onnx`).then((r) => r.arrayBuffer())));
       for (const [nome, x] of Object.entries({ vias, cena, faixa, pichacao, pintura, descarte, placa, veiculo, 'dano-area': areaDano, 'faixa-area': areaFaixa, 'faixa-estado': estadoFaixa, 'placa-estado': estadoPlaca })) nomes.set(x, nome);
       self.postMessage({ id, ok: true });
     } else if (acao === 'rostos') { // tudo o que se borra: rostos e placas de veículos
@@ -531,7 +612,7 @@ async function atender({ id, acao, imagem, parado }) {
     } else {
       const t = performance.now();
       tempos = {};
-      const { achados, olhados, inteira } = await olhar(imagem, parado);
+      const { achados, olhados, inteira } = soFaixa ? await olharFaixa(imagem) : await olhar(imagem, parado, andando);
       imagem.close();
       self.postMessage({ id, ok: { achados, olhados, inteira, ms: Math.round(performance.now() - t), modelos: Object.fromEntries(Object.entries(tempos).map(([k, v]) => [k, Math.round(v)])) } }, inteira ? [inteira.claro.buffer] : []);
     }

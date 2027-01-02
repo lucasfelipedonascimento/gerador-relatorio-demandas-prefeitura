@@ -20,6 +20,7 @@ private const val MINIMO_FRACO = 0.005 * GG
 private const val GALHOS = 0.7
 private const val GALHOS_CERTEZA = 0.88
 private const val MATO = 0.6
+private const val MATO_VERDE = 0.06 // folha seca, sarjeta escura e chão tremido davam 0,05 ou menos; o mato, 0,08 ou mais
 private const val QUASE = 0.64 // galhos e mato: nunca basta uma foto só, espera a segunda
 // "entulho" em cima da faixa de pedestre: o modelo se confundiu
 private const val FAIXA_MINIMA = 0.03
@@ -78,6 +79,22 @@ private fun pisoDuro(l: IntArray, p: FloatArray): Double = l.count { i ->
     piso > 7 && piso != 10 // 7 é nada e 10 é terra
 } / l.size.toDouble()
 
+/** Da sujeira que há na mancha, quanto é entulho: de 0 (só lixo) a 1 (só entulho). */
+fun parteEntulho(l: IntArray, d: FloatArray): Double {
+    val e = media(l) { d[it] }
+    return e / (e + media(l) { d[GG + it] })
+}
+
+/** Quanto cada ponto do mapa puxa para o verde. [cores]: os pontos do quadrado que os modelos leem, 2G x 2G. */
+fun verdeDe(cores: IntArray): (Int) -> Double = { i ->
+    val j = 2 * (i / G) * 2 * G + 2 * (i % G)
+    fun cor(desvio: Int) = ((cores[j] shr desvio and 255) + (cores[j + 1] shr desvio and 255) + (cores[j + 2 * G] shr desvio and 255) + (cores[j + 2 * G + 1] shr desvio and 255)) / 255.0
+    val r = cor(16)
+    val v = cor(8)
+    val a = cor(0)
+    (2 * v - r - a) / (r + v + a + 4 / 255.0)
+}
+
 /** Manchas de entulho ou lixo. Nenhuma se elas cobrem a faixa de pedestre: aí o modelo se confundiu. */
 private fun sujeira(d: FloatArray, p: FloatArray, corte: Double, minimo: Double): List<IntArray> {
     var faixa = 0
@@ -90,17 +107,18 @@ private fun sujeira(d: FloatArray, p: FloatArray, corte: Double, minimo: Double)
     return pedacos(minimo) { sujo(d, it) >= corte && sujo(d, it) >= maiorEntre(d, it, 2, 5) }
 }
 
-/** Manchas de entulho, lixo, galhos e mato, da maior para a menor. [d]: descarte; [p]: pintura. */
-fun lerDescarte(d: FloatArray, p: FloatArray): List<Mancha> {
+/** Manchas de entulho, lixo, galhos e mato, da maior para a menor. [d]: descarte; [p]: pintura; [verde]: [verdeDe]. */
+fun lerDescarte(d: FloatArray, p: FloatArray, verde: ((Int) -> Double)? = null): List<Mancha> {
     val s = ArrayList<Mancha>()
     for (l in sujeira(d, p, CORTE, MINIMO)) {
         val conf = media(l) { sujo(d, it) }
-        if (conf >= CERTEZA) s.add(Mancha(if (media(l) { d[it] } >= media(l) { d[GG + it] }) "entulho" else "lixo", conf, l))
+        if (conf >= CERTEZA) s.add(Mancha(if (parteEntulho(l, d) >= 0.5) "entulho" else "lixo", conf, l))
     }
     fun procurar(tipo: String, c: Int, corte: Double, certeza: Double) {
         for (l in pedacos(MINIMO) { d[c * GG + it] >= corte && d[c * GG + it] >= maiorEntre(d, it, 0, 5) }) {
             val conf = media(l) { d[c * GG + it] }
-            if (conf >= certeza && (tipo != "mato" || (noChao(l, p) >= 0.5 && pisoDuro(l, p) <= 0.5))) s.add(Mancha(tipo, min(QUASE, conf), l))
+            val mato = { noChao(l, p) >= 0.5 && pisoDuro(l, p) <= 0.5 && (verde == null || media(l, verde) >= MATO_VERDE) }
+            if (conf >= certeza && (tipo != "mato" || mato())) s.add(Mancha(tipo, min(QUASE, conf), l))
         }
     }
     procurar("poda", 2, GALHOS, GALHOS_CERTEZA)

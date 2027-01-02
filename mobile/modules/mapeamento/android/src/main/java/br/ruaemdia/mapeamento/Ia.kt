@@ -11,9 +11,12 @@ import android.graphics.Rect
 import android.graphics.RectF
 import org.json.JSONArray
 import org.json.JSONObject
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import java.util.IdentityHashMap
 import java.util.TreeMap
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.exp
 import kotlin.math.floor
@@ -48,16 +51,36 @@ private const val LIMIAR_CENA = 0.6
 private class Deteccao(val tipos: List<String>, val cortes: FloatArray, val soRua: Boolean)
 private val VIAS = Deteccao(listOf("buraco", "rachadura"), floatArrayOf(0.53f, 0.5f), soRua = true)
 // acha qualquer faixa de pedestre; quem diz se está apagada é o classificador, com a medição de tinta (Tinta.kt)
+// placa fica em pé: caixa com esta parte de chão não é placa (os erros tinham 0,70 ou mais; as placas, 0,33 ou menos)
+private const val PLACA_NO_CHAO = 0.5
+// buraco e rachadura ficam no chão: risco no painel do carro não conta (os de verdade tinham 0,91 ou mais de chão)
+private const val DANO_NO_CHAO = 0.5
 private val FAIXA = Deteccao(listOf("faixa"), floatArrayOf(0.5f), soRua = true)
+// listras medidas que bastam para dizer que a mancha de lixo é tinta de faixa, mesmo com nota baixa e sem o modelo de pintura ver
+private val FAIXA_FRACA = Deteccao(listOf("faixa"), floatArrayOf(0.25f), soRua = true)
+private const val LISTRAS_DE_FAIXA = 2
 // segunda opinião da faixa: com nota menor que FAIXA_CERTA, o modelo de pintura também tem de ver faixa nesta parte da caixa
 private const val FAIXA_CERTA = 0.7f
 private const val FAIXA_PARTE = 0.1
+// do carro, a faixa sai em pedaços, e os dos lados com nota baixa: valem se estão na mesma linha de um pedaço certo
+private val FAIXA_LADOS = Deteccao(listOf("faixa"), floatArrayOf(0.2f), soRua = true)
+private const val LINHA_TORTA = 0.35f // esta e as duas seguintes, em alturas da faixa
+private const val ALTURA_PARECIDA = 0.6f
+private const val VAO_ENTRE_LADOS = 3
+// do carro, com a foto em pé, o detector de faixa olha só esta parte do quadrado, a partir de um pouco acima de onde a rua
+// começa: vê de mais longe. Com a foto deitada, que já chega esticada a ele, a tira acha menos
+private const val TIRA = 0.5f
+private const val ACIMA_DA_RUA = 0.06f
 private const val LADO_PINTURA = 512 // linhas, ciclofaixa, lombada, piso e a segunda opinião da faixa (Pintura.kt)
 private val TODA_FOTO = setOf("buraco", "rachadura", "faixa", "linha", "ciclofaixa", "lombada", "entulho", "lixo", "poda", "mato")
 // a mancha de lixo ou entulho com chance de não ser nada a partir de NADA sai
 private const val CONFERIDAS = 3
 private const val FOLGA_MANCHA = 1.15
 private const val NADA = 0.5
+private const val NA_DUVIDA = 0.1 // lixo ou entulho: com o contorno a menos disso do meio, a vista de perto ajuda a decidir
+// o alagamento só a cena vê, e chão tremido ou com sombra a engana: com esta parte de piso seco na foto, não é
+private const val PISO_SECO = 0.9
+private const val QUASE = 0.64f
 private const val LIMIAR_TRAVA = 0.4f // pessoa, bicicleta e moto: o que está dentro delas não é pichação
 // placa em duas etapas (experimental): um modelo acha a placa, outro diz se o recorte está danificado
 private const val LIMIAR_PLACA = 0.5f
@@ -72,7 +95,7 @@ private val DESVIO = floatArrayOf(0.26862954f, 0.26130258f, 0.27577711f)
 
 /** Mesmos modelos e mesmas regras do PWA (public/js/ia-worker.js). Usar sempre da mesma thread. */
 class Ia(context: Context) : AutoCloseable {
-    private val ambiente = OrtEnvironment.getEnvironment()
+    private val ambiente = OrtEnvironment.getEnvironment().apply { setTelemetry(false) }
     private val opcoes = OrtSession.SessionOptions().apply {
         // metade dos núcleos: o outro app (navegação) também precisa do processador
         setIntraOpNumThreads(min(4, max(1, Runtime.getRuntime().availableProcessors() / 2)))
@@ -181,22 +204,23 @@ class Ia(context: Context) : AutoCloseable {
      * O que está no chão e passa depressa (buraco, rachadura, faixa, linhas, lombada, entulho, lixo, galhos e mato) é
      * procurado em toda foto. O resto se reveza, um por foto, ou dois com o celular parado.
      */
-    fun analisar(imagem: Bitmap, parado: Boolean, achou: (List<Achado>) -> Unit): Analise {
+    fun analisar(imagem: Bitmap, parado: Boolean, andando: Boolean, achou: (List<Achado>) -> Unit): Analise {
         fun entregar(achados: List<Achado>) {
             if (achados.isNotEmpty()) achou(achados)
         }
         tempos.clear()
-        val doAsfalto = detectar(vias, imagem, VIAS)
-        entregar(listOfNotNull(doAsfalto.find { it.tipo == "buraco" }?.let { contornar(imagem, it) }))
         val chao = quadrado(imagem, imagem.height - min(imagem.height, imagem.width))
         val p = rodar(pintura, chao, "pintura")
-        val (apagada, inteira) = if (parado || podeTerFaixa(p)) acharFaixas(imagem, p) else null to null
+        val doAsfalto = detectar(vias, imagem, VIAS).mapNotNull { soNoChao(imagem, it, p) }
+        entregar(listOfNotNull(doAsfalto.find { it.tipo == "buraco" }?.let { contornar(imagem, it) }))
+        val (apagada, inteira) = if (parado || podeTerFaixa(p)) acharFaixas(imagem, p, andando) else null to null
         entregar(listOfNotNull(apagada))
         entregar(acharPinturas(imagem, p))
         entregar(listOfNotNull(doAsfalto.find { it.tipo == "rachadura" }?.takeUnless { ehParalelepipedo(imagem) }?.let { contornar(imagem, it) }))
         val d = rodar(descarte, chao, "descarte")
-        val manchas = lerDescarte(d, p)
-        val vistos = emAchados(imagem, conferir(imagem, manchas))
+        val cores = IntArray(chao.width * chao.height).also { chao.getPixels(it, 0, chao.width, 0, 0, chao.width, chao.height) }
+        val manchas = lerDescarte(d, p, verdeDe(cores))
+        val vistos = emAchados(imagem, conferir(imagem, manchas, d))
         entregar(vistos)
         val olhados = TODA_FOTO.toMutableSet()
         repeat(if (parado) 2 else 1) {
@@ -211,11 +235,17 @@ class Ia(context: Context) : AutoCloseable {
                 }
                 else -> {
                     olhados += "placa"
-                    entregar(listOfNotNull(acharPlacaDanificada(imagem)))
+                    entregar(listOfNotNull(acharPlacaDanificada(imagem, p)))
                 }
             }
         }
         return Analise(olhados, inteira, tempos.mapValues { (it.value / 1e6).roundToInt() })
+    }
+
+    /** Só a faixa de pedestre, num quadro que a câmera viu enquanto a IA olhava outro: no carro ela fica à vista por pouco mais de um segundo. */
+    fun olharFaixa(imagem: Bitmap): Pair<Achado?, FaixaAMedir?> {
+        val p = rodar(pintura, quadrado(imagem, imagem.height - min(imagem.height, imagem.width)), "pintura")
+        return if (podeTerFaixa(p)) acharFaixas(imagem, p, true) else null to null
     }
 
     /** Um quadrado da foto (em pé) ou ela inteira (deitada), no tamanho que os modelos de pintura, descarte e pichação leem. */
@@ -230,25 +260,50 @@ class Ia(context: Context) : AutoCloseable {
 
     private fun rodar(modelo: OrtSession, tela: Bitmap, saida: String): FloatArray = tensor(tela, ZERO, UM).use { entrada ->
         modelo.correr(mapOf("images" to entrada)).use { r ->
-            val buffer = (r.get(saida).get() as OnnxTensor).floatBuffer
-            FloatArray(buffer.remaining()).also { buffer.get(it) }
+            (r.get(saida).get() as OnnxTensor).numeros()
         }
+    }
+
+    /** A saída inteira, copiada de uma vez: número por número, os mapas grandes demoravam. */
+    private fun OnnxTensor.numeros(): FloatArray {
+        val b = byteBuffer.order(ByteOrder.nativeOrder()).asFloatBuffer()
+        return FloatArray(b.remaining()).also { b.get(it) }
     }
 
     /** O vetor da imagem no cena.onnx e o tamanho dele. */
     private fun vetorDaCena(recorte: Bitmap): Pair<FloatArray, Double> = tensor(recorte, MEDIA, DESVIO).use { entrada ->
         cena.correr(mapOf("pixel_values" to entrada)).use { r ->
-            val buffer = (r.get("image_embeds").get() as OnnxTensor).floatBuffer
-            val e = FloatArray(buffer.remaining()).also { buffer.get(it) }
+            val e = (r.get("image_embeds").get() as OnnxTensor).numeros()
             e to sqrt(e.sumOf { (it * it).toDouble() })
         }
     }
 
-    /** Segunda conferência de lixo e entulho: olha de perto as maiores manchas e tira as que não parecem nada. */
-    private fun conferir(img: Bitmap, manchas: List<Mancha>): List<Mancha> {
+    /** Tira as manchas de lixo e entulho que são a tinta de uma faixa de pedestre. Só roda quando há mancha dessas. */
+    private fun semFaixa(img: Bitmap, todas: List<Mancha>): List<Mancha> {
+        var sujas = todas
+        val achado = (if (sujas.isEmpty()) null else detectar(faixa, img, FAIXA_FRACA).firstOrNull()) ?: return sujas
+        val k = min(img.height, img.width) / img.height.toFloat()
+        for (q in listOfNotNull(achado.caixa) + achado.outras) {
+            val topo = (q.top - 1 + k) / k
+            val base = topo + q.height() / k
+            val fora = sujas.filter { m ->
+                m.l.count { (it % G + 0.5f) / G in q.left..q.right && (it / G + 0.5f) / G in topo..base } < m.l.size / 2.0
+            }
+            if (fora.size == sujas.size || !daParaMedir(q.width() * img.width, q.height() * img.height)) continue
+            val rgb = reduzido(img, comFolga(img, q))
+            if ((medirTinta(rgb, segmentar(areaFaixa, rgb))?.listras ?: 0) >= LISTRAS_DE_FAIXA) sujas = fora
+        }
+        return sujas
+    }
+
+    /**
+     * Segunda conferência de lixo e entulho: olha de perto as maiores manchas e tira as que não parecem nada. Com [d], a saída
+     * do descarte.onnx, decide também qual dos dois é; sem ela o contorno é fraco, e fica o tipo que a cena deu.
+     */
+    private fun conferir(img: Bitmap, manchas: List<Mancha>, d: FloatArray? = null): List<Mancha> {
         val alto = min(img.height, img.width)
         val topo = img.height - alto
-        return manchas.filter { !it.suja } + manchas.filter { it.suja }.take(CONFERIDAS).filter { m ->
+        return manchas.filter { !it.suja } + semFaixa(img, manchas.filter { it.suja }).take(CONFERIDAS).mapNotNull { m ->
             val (x, y, l, a) = m.caixa
             val lado = max(l * img.width, a * alto) * FOLGA_MANCHA
             val cx = (x + l / 2) * img.width
@@ -259,7 +314,12 @@ class Ia(context: Context) : AutoCloseable {
             )
             val recorte = Bitmap.createScaledBitmap(Bitmap.createBitmap(img, r.left, r.top, r.width(), r.height()), LADO_CENA, LADO_CENA, true)
             val (e, norma) = vetorDaCena(recorte)
-            chanceNaCena(e, norma, "nada") < NADA
+            if (chanceNaCena(e, norma, "nada") >= NADA) return@mapNotNull null
+            if (d == null) return@mapNotNull m
+            val entulho = chanceNaCena(e, norma, "entulho")
+            var parte = parteEntulho(m.l, d)
+            if (abs(parte - 0.5) < NA_DUVIDA) parte = (parte + entulho / (entulho + chanceNaCena(e, norma, "lixo"))) / 2
+            Mancha(if (parte >= 0.5) "entulho" else "lixo", m.conf, m.l)
         }
     }
 
@@ -284,7 +344,8 @@ class Ia(context: Context) : AutoCloseable {
      */
     private fun olharCena(img: Bitmap, p: FloatArray, d: FloatArray, manchas: List<Mancha>, vistos: List<Achado>): List<Achado> {
         fun sujo(a: Achado) = a.tipo == "lixo" || a.tipo == "entulho"
-        val achados = classificarCena(img)
+        val seco = parteChao(p, 0f, 0f, 1f, 1f) >= PISO_SECO
+        val achados = classificarCena(img).filter { it.tipo != "alagamento" || !seco }.map { if (it.tipo == "alagamento") it.copy(conf = min(QUASE, it.conf)) else it }
         val suspeito = achados.find(::sujo)?.takeIf { manchas.none { it.suja } }
         val fracas = suspeito?.let { emAchados(img, conferir(img, confirmarCena(d, p, it.tipo, it.conf))) }.orEmpty()
         return (fracas + achados.filter { a -> !sujo(a) && vistos.none { it.tipo == a.tipo } }).map { it.copy(daCena = true) }
@@ -344,14 +405,18 @@ class Ia(context: Context) : AutoCloseable {
         val n = lado * lado
         val px = IntArray(n)
         quadrado.getPixels(px, 0, lado, 0, 0, lado, lado)
+        val (r, g, b) = List(3) { c -> FloatArray(256) { (it / 255f - media[c]) / desvio[c] } }
         val v = FloatArray(3 * n)
         for (i in 0 until n) {
             val c = px[i]
-            v[i] = ((c shr 16 and 255) / 255f - media[0]) / desvio[0]
-            v[n + i] = ((c shr 8 and 255) / 255f - media[1]) / desvio[1]
-            v[2 * n + i] = ((c and 255) / 255f - media[2]) / desvio[2]
+            v[i] = r[c shr 16 and 255]
+            v[n + i] = g[c shr 8 and 255]
+            v[2 * n + i] = b[c and 255]
         }
-        return OnnxTensor.createTensor(ambiente, FloatBuffer.wrap(v), longArrayOf(1, 3, lado.toLong(), lado.toLong()))
+        // memória direta: o ONNX usa esta mesma, e a cópia é feita de uma vez, não número por número
+        val direta = ByteBuffer.allocateDirect(12 * n).order(ByteOrder.nativeOrder()).asFloatBuffer().put(v)
+        direta.rewind()
+        return OnnxTensor.createTensor(ambiente, direta, longArrayOf(1, 3, lado.toLong(), lado.toLong()))
     }
 
     /**
@@ -359,11 +424,11 @@ class Ia(context: Context) : AutoCloseable {
      * A imagem é esticada para 640 px, como no treino.
      * Com `soRua`, em foto em pé olha só o quadrado de baixo.
      */
-    private fun detectar(sessao: OrtSession, img: Bitmap, d: Deteccao): List<Achado> {
-        val alto = if (d.soRua) min(img.height, img.width) else img.height
-        val topo = img.height - alto
+    private fun detectar(sessao: OrtSession, img: Bitmap, d: Deteccao, tira: IntArray? = null): List<Achado> {
+        val alto = tira?.get(1) ?: if (d.soRua) min(img.height, img.width) else img.height
+        val topo = tira?.get(0) ?: (img.height - alto)
         val tela = Bitmap.createBitmap(LADO, LADO, Bitmap.Config.ARGB_8888)
-        Canvas(tela).drawBitmap(img, Rect(0, topo, img.width, img.height), Rect(0, 0, LADO, LADO), suave)
+        Canvas(tela).drawBitmap(img, Rect(0, topo, img.width, topo + alto), Rect(0, 0, LADO, LADO), suave)
         tensor(tela, ZERO, UM).use { entrada ->
             sessao.correr(mapOf("images" to entrada)).use { r ->
                 val notas = (r.get("notas").get() as OnnxTensor).floatBuffer // [1, n, classes]
@@ -396,6 +461,15 @@ class Ia(context: Context) : AutoCloseable {
     /** Um mapa [lado] x [lado] e o lugar dele na foto. */
     class Parte(val recorte: Rect, val mapa: IntArray, val lado: Int = N)
 
+    /** O buraco ou a rachadura só com as caixas que estão no chão. */
+    private fun soNoChao(img: Bitmap, achado: Achado, p: FloatArray): Achado? {
+        val k = min(img.height, img.width) / img.height.toFloat()
+        val boas = (listOfNotNull(achado.caixa) + achado.outras).zip(achado.notas)
+            .filter { (q) -> parteChao(p, q.left, (q.top - 1 + k) / k, q.width(), q.height() / k) >= DANO_NO_CHAO }
+        if (boas.isEmpty()) return null
+        return achado.copy(conf = boas[0].second, caixa = boas[0].first, outras = boas.drop(1).map { it.first }, notas = boas.map { it.second })
+    }
+
     /** Põe no buraco ou na rachadura o desenho do contorno de cada caixa. Longe demais, fica só a caixa. */
     private fun contornar(img: Bitmap, achado: Achado): Achado {
         val partes = (listOfNotNull(achado.caixa) + achado.outras)
@@ -407,21 +481,43 @@ class Ia(context: Context) : AutoCloseable {
         return if (partes.isEmpty()) achado else achado.copy(marca = desenharMarca(img, partes))
     }
 
-    private class FaixaMedida(val caixa: RectF, val recorte: Rect, val tinta: Tinta, val conf: Float)
+    private class FaixaMedida(val caixa: RectF, val recorte: Rect, val tinta: Tinta, val conf: Float) {
+        fun comNota(nota: Float) = FaixaMedida(caixa, recorte, tinta.comNota(nota), conf)
+    }
 
     /**
      * Faixas de pedestre (experimental): as que precisam de pintura, a mais gasta primeiro, e o que é preciso para levar
      * a faixa até o outro lado da rua, com a medição certa das listras que faltam.
      */
-    private fun acharFaixas(img: Bitmap, p: FloatArray): Pair<Achado?, FaixaAMedir?> {
-        val achado = detectar(faixa, img, FAIXA).firstOrNull() ?: return null to null
+    private fun acharFaixas(img: Bitmap, p: FloatArray, andando: Boolean): Pair<Achado?, FaixaAMedir?> {
+        val achado = detectar(faixa, img, FAIXA_LADOS, if (andando && img.height > img.width) tiraDaRua(img, p) else null).firstOrNull() ?: return null to null
         val k = min(img.height, img.width) / img.height.toFloat()
-        val medidas = (listOfNotNull(achado.caixa) + achado.outras).zip(achado.notas).mapNotNull { (q, nota) ->
-            if (nota < FAIXA_CERTA && parteFaixa(p, q.left, (q.top - 1 + k) / k, q.width(), q.height() / k) < FAIXA_PARTE) return@mapNotNull null // seta, zebrado
-            if (!daParaMedir(q.width() * img.width, q.height() * img.height)) return@mapNotNull null // longe demais
+        val medidas = ArrayList<FaixaMedida>()
+        val lados = ArrayList<RectF>()
+        fun medir(q: RectF, conf: Float): FaixaMedida? {
             val recorte = comFolga(img, q)
             val rgb = reduzido(img, recorte)
-            medirTinta(rgb, segmentar(areaFaixa, rgb))?.comNota(chanceDeDano(estadoFaixa, img, q))?.let { FaixaMedida(q, recorte, it, nota) }
+            return medirTinta(rgb, segmentar(areaFaixa, rgb))?.let { FaixaMedida(q, recorte, it, conf) }
+        }
+        for ((q, nota) in (listOfNotNull(achado.caixa) + achado.outras).zip(achado.notas)) { // da maior nota para a menor
+            if (nota < FAIXA.cortes[0]) {
+                lados += q
+                continue
+            }
+            if (nota < FAIXA_CERTA && parteFaixa(p, q.left, (q.top - 1 + k) / k, q.width(), q.height() / k) < FAIXA_PARTE) continue // seta, zebrado
+            if (!daParaMedir(q.width() * img.width, q.height() * img.height, andando)) continue // longe demais
+            val m = medir(q, nota) ?: continue
+            medidas += m.comNota(chanceDeDano(estadoFaixa, img, q))
+        }
+        for (m in medidas.toList()) { // os pedaços da mesma faixa são medidos de novo juntos, se assim aparecem mais listras
+            if (m !in medidas) continue
+            val iguais = medidas.filter { it !== m && mesmaFaixa(m.caixa, it.caixa, img) }
+            val demais = iguais.map { it.caixa } + lados.filter { mesmaFaixa(m.caixa, it, img) }
+            if (demais.isEmpty()) continue
+            val junta = medir(demais.fold(RectF(m.caixa)) { a, b -> a.apply { union(b) } }, m.conf) ?: continue
+            if (junta.tinta.listras <= (iguais + m).maxOf { it.tinta.listras }) continue
+            medidas[medidas.indexOf(m)] = junta.comNota((iguais + m).maxOf { it.tinta.gasta })
+            medidas -= iguais.toSet()
         }
         if (medidas.isEmpty()) return null to null
         val gastas = medidas.filter { it.tinta.precisaPintar }.sortedByDescending { it.tinta.gasta }
@@ -431,6 +527,22 @@ class Ia(context: Context) : AutoCloseable {
         if (gastas.isEmpty()) return null to inteira
         val marca = desenharMarca(img, gastas.map { Parte(it.recorte, it.tinta.mapa) })
         return Achado("faixa", principal.conf, principal.caixa, outras.map { it.caixa }, principal.tinta, marca) to inteira
+    }
+
+    /** Topo e altura, em pontos da foto, da tira da rua que o detector de faixa olha com o carro andando. */
+    private fun tiraDaRua(img: Bitmap, p: FloatArray): IntArray {
+        val lado = min(img.height, img.width)
+        val alto = (lado * TIRA).roundToInt()
+        val topo = img.height - lado + ((comecoDaRua(p) - ACIMA_DA_RUA) * lado).roundToInt()
+        return intArrayOf(topo.coerceIn(0, img.height - alto), alto)
+    }
+
+    /** Dois pedaços lado a lado da mesma faixa: na mesma linha da foto, com altura parecida e perto um do outro. */
+    private fun mesmaFaixa(a: RectF, b: RectF, img: Bitmap): Boolean {
+        val alta = max(a.height(), b.height())
+        val vao = (max(a.left, b.left) - min(a.right, b.right)) * img.width
+        return abs(a.centerY() - b.centerY()) <= LINHA_TORTA * alta && min(a.height(), b.height()) >= ALTURA_PARECIDA * alta &&
+            vao <= VAO_ENTRE_LADOS * alta * img.height
     }
 
     /** Recorte da caixa com folga, em pixels da foto. */
@@ -454,8 +566,7 @@ class Ia(context: Context) : AutoCloseable {
         val lado = N.toLong()
         return OnnxTensor.createTensor(ambiente, FloatBuffer.wrap(rgb), longArrayOf(1, 3, lado, lado)).use { entrada ->
             sessao.correr(mapOf("images" to entrada)).use { r ->
-                val buffer = (r.get("area").get() as OnnxTensor).floatBuffer
-                FloatArray(buffer.remaining()).also { buffer.get(it) }
+                (r.get("area").get() as OnnxTensor).numeros()
             }
         }
     }
@@ -507,7 +618,8 @@ class Ia(context: Context) : AutoCloseable {
     }
 
     /** Placas de trânsito danificadas (experimental). Olha cada placa achada; a de maior chance de dano vem primeiro. */
-    private fun acharPlacaDanificada(img: Bitmap): Achado? {
+    private fun acharPlacaDanificada(img: Bitmap, p: FloatArray): Achado? {
+        val k = min(img.height, img.width) / img.height.toFloat()
         val tela = Bitmap.createBitmap(LADO, LADO, Bitmap.Config.ARGB_8888)
         Canvas(tela).drawBitmap(img, null, Rect(0, 0, LADO, LADO), suave)
         val candidatas = tensor(tela, ZERO, UM).use { entrada ->
@@ -530,6 +642,7 @@ class Ia(context: Context) : AutoCloseable {
         for (q in candidatas) {
             if (vistas.any { sobreposicao(q, it) >= 0.5f }) continue // a mesma placa de novo
             vistas.add(q)
+            if (parteChao(p, q.left, (q.top - 1 + k) / k, q.width(), q.height() / k) >= PLACA_NO_CHAO) continue // asfalto tremido ou sarjeta
             val conf = chanceDeDano(estadoPlaca, img, q)
             if (conf >= LIMIAR_DANO) danificadas.add(conf to q)
         }

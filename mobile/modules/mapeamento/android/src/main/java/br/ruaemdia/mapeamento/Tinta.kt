@@ -83,6 +83,9 @@ private val AJUSTES = doubleArrayOf(0.0, -0.05, 0.05, -0.1, 0.1) // quanto o ret
 private const val VAZIA = 0.2 // na ponta, listra quase sem tinta não se distingue de rua sem listra: fica fora
 private const val LARGURA_MINIMA = 90 // px da faixa na foto: longe demais, a conta não vale
 private const val ALTURA_MINIMA = 30
+private const val RESTO_MINIMO = 0.1 // tinta de uma listra quase apagada, que não chega a aparecer no perfil
+private const val RESTO_MAXIMO = 0.75
+private const val ALTURA_EM_PE = 24 // com o carro andando as listras aparecem em pé: dá para medir um pouco mais longe
 private const val LIMITE_MEDIA = 0.65f // abaixo de um deles, a faixa precisa de pintura
 private const val LIMITE_PIOR = 0.45f
 private const val CERTA_MEDIA = 0.55f
@@ -90,7 +93,8 @@ private const val CERTA_PIOR = 0.35f
 private const val GASTA = 0.8f // nota do classificador
 private const val GASTA_CERTA = 0.9f
 
-fun daParaMedir(largura: Float, altura: Float) = largura >= LARGURA_MINIMA && altura >= ALTURA_MINIMA
+fun daParaMedir(largura: Float, altura: Float, andando: Boolean = false) =
+    largura >= LARGURA_MINIMA && altura >= (if (andando) ALTURA_EM_PE else ALTURA_MINIMA)
 
 // nada, falta tinta, tem tinta, contorno, longe demais
 private val CORES = intArrayOf(
@@ -602,6 +606,17 @@ fun medirTinta(rgb: FloatArray, area: FloatArray): Tinta? {
         val tom = tons(p)
         if (abs(quantil(tom, 0.5) - chao) < 0.35 * contraste && varia(tom) < 1.8 * max(6.0, varia(tomDoVao)) && fracao(p) < 0.25) {
             listras.add(Listra(n, lugar + c, 0.0, true))
+            continue
+        }
+        // quase apagada: sobra um resto de tinta, e no que não é tinta se vê o asfalto, com uma ou outra mancha mais clara
+        var centro = lugar + c
+        var resto = p
+        for (i in AJUSTES) pontos(lugar + c + i * g.t, 0.8).let { if (fracao(it) > fracao(resto)) { centro = lugar + c + i * g.t; resto = it } }
+        val tinta = fracao(resto)
+        if (tinta < RESTO_MINIMO || tinta >= RESTO_MAXIMO) continue
+        val nua = tons(resto.filter { t[it] == 0 })
+        if (abs(quantil(nua, 0.5) - chao) < 0.35 * contraste && varia(nua) < max(1.8 * max(6.0, varia(tomDoVao)), 0.6 * contraste)) {
+            listras.add(Listra(n, centro, tinta))
         }
     }
     while (listras.isNotEmpty() && listras.first().tinta < VAZIA && !listras.first().sumiu) listras.removeAt(0)
