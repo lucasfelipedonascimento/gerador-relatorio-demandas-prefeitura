@@ -1,46 +1,66 @@
-import { useState } from 'react';
-import { StyleSheet, Text, View, useWindowDimensions, type ViewStyle } from 'react-native';
+import { Fragment, useState } from 'react';
+import { Image, StyleSheet, Text, View, useWindowDimensions, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import Mapeamento, { Visor, type Estado } from '../../modules/mapeamento';
-import { TIPOS, formatarCep, plural } from '../dados';
-import { Botao, Cor, Folha, Letra, Voltar, estilos } from '../ui';
+import { CONTORNOS, TIPOS, formatarCep, plural } from '../dados';
+import { Botao, Cor, Folha, FolhaDeCores, Letra, LinkDeCores, Voltar, estilos } from '../ui';
 
-/** Os quatro cantos amarelos em volta do problema (a câmera cobre a tela, então é cortada). */
-function Moldura({ destaque }: { destaque: NonNullable<Estado['destaque']> }) {
+type Destaque = Estado['destaques'][number];
+
+/** O contorno colorido ou os quatro cantos amarelos em volta de cada problema (a câmera cobre a tela, então é cortada). */
+function Molduras({ destaque, linha }: { destaque: Destaque; linha: number }) {
   const { width: L, height: A } = useWindowDimensions();
-  const nome = TIPOS[destaque.tipo]?.curto;
-  if (!destaque.caixa) return <Text style={[s.etiqueta, { alignSelf: 'center', top: A * 0.45 }]}>{nome}</Text>;
+  const nome = TIPOS[destaque.tipo]?.visto ?? TIPOS[destaque.tipo]?.curto;
+  // sem lugar definido na foto: as etiquetas ficam uma embaixo da outra, no meio
+  if (!destaque.caixas.length) return <Text style={[s.etiqueta, { alignSelf: 'center', top: A * 0.45 + linha * 44 }]}>{nome}</Text>;
 
   const escala = Math.max(L / destaque.proporcao, A);
   const largura = escala * destaque.proporcao;
-  const [x, y, w, h] = destaque.caixa;
-  const esquerda = (L - largura) / 2 + x * largura;
-  const alto = (A - escala) / 2 + y * escala;
   const canto = (lados: ViewStyle) => <View style={[s.canto, lados]} />;
 
-  return (
-    <>
-      <View style={{ position: 'absolute', left: esquerda, top: alto, width: w * largura, height: h * escala }}>
-        {canto({ left: 0, top: 0, borderLeftWidth: 5, borderTopWidth: 5, borderTopLeftRadius: 12 })}
-        {canto({ right: 0, top: 0, borderRightWidth: 5, borderTopWidth: 5, borderTopRightRadius: 12 })}
-        {canto({ left: 0, bottom: 0, borderLeftWidth: 5, borderBottomWidth: 5, borderBottomLeftRadius: 12 })}
-        {canto({ right: 0, bottom: 0, borderRightWidth: 5, borderBottomWidth: 5, borderBottomRightRadius: 12 })}
-      </View>
-      <Text style={[s.etiqueta, { left: Math.max(8, Math.min(L - 130, esquerda)), top: Math.max(8, alto - 44) }]}>{nome}</Text>
-    </>
-  );
+  if (destaque.marca && CONTORNOS[destaque.tipo]) { // um nome só, na mancha maior
+    const [x, y, w] = destaque.caixas[0];
+    return (
+      <>
+        <Image source={{ uri: destaque.marca }} fadeDuration={0}
+          style={{ position: 'absolute', left: (L - largura) / 2, top: (A - escala) / 2, width: largura, height: escala }} />
+        <Text style={[s.etiqueta, { backgroundColor: CONTORNOS[destaque.tipo].cor,
+          left: Math.max(8, Math.min(L - 130, (L - largura) / 2 + (x + w / 2) * largura - 50)),
+          top: Math.max(8, Math.min(A - 44, (A - escala) / 2 + y * escala + 12)) }]}>{nome}</Text>
+      </>
+    );
+  }
+
+  return destaque.caixas.map(([x, y, w, h], i) => {
+    const esquerda = (L - largura) / 2 + x * largura;
+    const alto = (A - escala) / 2 + y * escala;
+    return (
+      <Fragment key={i}>
+        <View style={{ position: 'absolute', left: esquerda, top: alto, width: w * largura, height: h * escala }}>
+          {canto({ left: 0, top: 0, borderLeftWidth: 5, borderTopWidth: 5, borderTopLeftRadius: 12 })}
+          {canto({ right: 0, top: 0, borderRightWidth: 5, borderTopWidth: 5, borderTopRightRadius: 12 })}
+          {canto({ left: 0, bottom: 0, borderLeftWidth: 5, borderBottomWidth: 5, borderBottomLeftRadius: 12 })}
+          {canto({ right: 0, bottom: 0, borderRightWidth: 5, borderBottomWidth: 5, borderBottomRightRadius: 12 })}
+        </View>
+        <Text style={[s.etiqueta, { left: Math.max(8, Math.min(L - 130, esquerda)), top: Math.max(8, alto - 44) }]}>{nome}</Text>
+      </Fragment>
+    );
+  });
 }
 
 export function Mapear({ estado, voltar, encerrar }: { estado: Estado | null; voltar: () => void; encerrar: () => void }) {
   const { top, bottom } = useSafeAreaInsets();
   const [marcando, setMarcando] = useState(false);
+  const [cores, setCores] = useState(false);
   const n = estado?.problemas ?? 0;
 
   return (
     <View style={{ flex: 1, backgroundColor: Cor.tinta }}>
       <Visor style={StyleSheet.absoluteFill} />
-      {estado?.destaque && <Moldura destaque={estado.destaque} />}
+      {estado?.destaques.map((d) => (
+        <Molduras key={d.tipo} destaque={d} linha={estado.destaques.filter((x) => !x.caixas.length).indexOf(d)} />
+      ))}
       {estado?.pausado && (
         <View style={[StyleSheet.absoluteFill, s.pausado]}>
           <Text style={[estilos.subtitulo, { color: Cor.branco }]}>Mapeamento pausado</Text>
@@ -70,6 +90,7 @@ export function Mapear({ estado, voltar, encerrar }: { estado: Estado | null; vo
             <Text style={estilos.suave}>{estado?.situacao ?? 'Abrindo a câmera…'}</Text>
           </View>
         </View>
+        <LinkDeCores aoTocar={() => setCores(true)} />
         <View style={s.dupla}>
           <Botao rotulo="Marcar" icone="mais" variante="claro" apagado={estado?.pausado} estilo={{ flex: 1 }} aoTocar={() => !estado?.pausado && setMarcando(true)} />
           <Botao rotulo={estado?.pausado ? 'Retomar' : 'Pausar'} variante="claro" estilo={{ flex: 1 }}
@@ -78,6 +99,7 @@ export function Mapear({ estado, voltar, encerrar }: { estado: Estado | null; vo
         <Botao rotulo="Encerrar" aoTocar={encerrar} />
       </View>
 
+      <FolhaDeCores aberta={cores} fechar={() => setCores(false)} />
       <Folha aberta={marcando} fechar={() => setMarcando(false)}>
         <Text style={estilos.subtitulo}>O que você viu?</Text>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>

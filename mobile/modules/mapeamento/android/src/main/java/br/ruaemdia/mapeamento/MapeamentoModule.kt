@@ -60,17 +60,18 @@ class MapeamentoModule : Module() {
                 "analises" to Estado.analises,
                 "foraDaTela" to Estado.analisesForaDaTela,
                 "msUltima" to Estado.msUltima.toInt(),
-                "temperatura" to temperatura(),
+                "temperatura" to temperaturaDaBateria(context),
                 "pausado" to Estado.pausado,
                 "gpsBom" to Estado.gpsBom(),
                 "problemas" to Estado.encontradas,
                 "bairro" to Estado.endereco?.bairro,
                 "cep" to Estado.endereco?.cep,
-                "destaque" to Estado.destaque?.takeIf { SystemClock.elapsedRealtime() - it.quando < 1600 }?.let {
+                "destaques" to Estado.destaques.filter { SystemClock.elapsedRealtime() - it.quando < DURACAO_DESTAQUE }.map {
                     mapOf(
                         "tipo" to it.tipo,
                         "proporcao" to it.proporcao,
-                        "caixa" to it.caixa?.let { c -> listOf(c.left.toDouble(), c.top.toDouble(), c.width().toDouble(), c.height().toDouble()) },
+                        "marca" to it.marca?.let { f -> Uri.fromFile(f).toString() },
+                        "caixas" to it.caixas.map { c -> listOf(c.left.toDouble(), c.top.toDouble(), c.width().toDouble(), c.height().toDouble()) },
                     )
                 },
             )
@@ -85,6 +86,7 @@ class MapeamentoModule : Module() {
                     "quando" to r.t.toDouble(),
                     "lat" to r.lat,
                     "lon" to r.lon,
+                    "rumo" to r.rumo,
                     "rua" to (r.endereco?.rua ?: ""),
                     "numero" to (r.endereco?.numero ?: 0),
                     "bairro" to (r.endereco?.bairro ?: ""),
@@ -100,7 +102,17 @@ class MapeamentoModule : Module() {
                     "resolvido" to r.resolvido.toDouble(),
                     "junto" to r.junto,
                     "orgao" to r.orgao,
+                    "pintura" to r.pintura,
+                    "naoE" to r.naoE,
+                    "tipoIA" to r.tipoIA,
                     "foto" to Uri.fromFile(r.foto(context)).toString(),
+                    "tinta" to r.tinta?.let { t -> 
+                        mapOf(
+                            "media" to t[0].toDouble(), "pior" to t[1].toDouble(), "faixas" to 1 + r.outras.size,
+                            "faltam" to (t.getOrNull(3) ?: 0f).toInt(), "longe" to (t.getOrNull(4) == 1f),
+                        )
+                    },
+                    "marca" to r.marca(context).takeIf { it.exists() }?.let { Uri.fromFile(it).toString() },
                 )
             }
         }
@@ -117,11 +129,16 @@ class MapeamentoModule : Module() {
                 (m["obs"] as? String)?.let { r.obs = it }
                 (m["junto"] as? String)?.let { r.junto = it }
                 (m["orgao"] as? String)?.let { r.orgao = it }
+                (m["pintura"] as? String)?.let { r.pintura = it }
+                (m["naoE"] as? String)?.let { r.naoE = it }
                 (m["incluir"] as? Boolean)?.let { r.incluir = it }
                 (m["urgente"] as? Boolean)?.let { r.urgente = it }
                 (m["escola"] as? Boolean)?.let { r.escola = it }
                 (m["resolvido"] as? Number)?.let { r.resolvido = it.toLong() }
-                (m["lat"] as? Number)?.let { r.lat = it.toDouble() }
+                (m["lat"] as? Number)?.let {
+                    r.lat = it.toDouble()
+                    r.rumo = null // ponto arrastado no mapa: a direção era a do lugar antigo
+                }
                 (m["lon"] as? Number)?.let { r.lon = it.toDouble() }
                 if (listOf("rua", "numero", "bairro", "cep", "outroBairro").any { it in m }) {
                     val e = r.endereco ?: Endereco("", 0, "", "")
@@ -189,6 +206,8 @@ class MapeamentoModule : Module() {
             }
         }
 
+        AsyncFunction("leituras") { dia: String -> resumir(Leituras.doDia(context, dia))?.paraMapa() }
+
         AsyncFunction("exportar") { dia: String -> Uri.fromFile(exportarDia(context, dia)).toString() }
 
         View(VisorView::class) {}
@@ -199,10 +218,11 @@ class MapeamentoModule : Module() {
         }
     }
 
-    /** °C da bateria; nulo quando o aparelho não informa. */
-    private fun temperatura(): Double? {
-        val t = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-            ?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0
-        return if (t == 0) null else t / 10.0
-    }
+}
+
+/** °C da bateria; nulo quando o aparelho não informa. */
+fun temperaturaDaBateria(context: Context): Double? {
+    val t = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        ?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0
+    return if (t == 0) null else t / 10.0
 }

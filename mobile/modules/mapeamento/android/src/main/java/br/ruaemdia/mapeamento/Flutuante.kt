@@ -80,7 +80,7 @@ class Flutuante(private val servico: MapeamentoService) {
         local?.text = e?.let { "${it.bairro}   CEP ${it.cepFormatado}" } ?: "Os endereços são só de João Pessoa."
         total?.text = n.toString()
         rotulo?.text = if (n == 1) "problema hoje" else "problemas hoje"
-        situacao?.text = Estado.situacao() + if (Estado.msUltima > 0) " · ${Estado.msUltima} ms" else ""
+        situacao?.text = Estado.situacao()
         pausar?.text = if (parado) "Retomar" else "Pausar"
     }
 

@@ -2,11 +2,11 @@
  *  Arquivos do app: busca na rede e, sem rede, usa a cópia.
  *  Arquivos grandes (IA, mapa, endereços, fontes): usa a cópia primeiro.
  *  Ao trocar um arquivo grande, aumente o número em PESADOS. */
-const APP = 'rua-app-1', PESADOS = 'rua-pesados-4';
+const APP = 'rua-app-4', PESADOS = 'rua-pesados-10';
 const CASCA = [
   '/', '/index.html', '/manifest.webmanifest', '/css/app.css',
   '/js/app.js', '/js/util.js', '/js/ui.js', '/js/banco.js', '/js/enderecos.js', '/js/ia.js', '/js/ia-worker.js',
-  '/js/instalacao.js', '/js/offline.js', '/js/borrar.js', '/js/exportar.js', '/js/historico.js', '/js/telas/solicitacoes.js', '/js/mapa.js', '/js/ocorrencias.js', '/js/orgaos.js', '/js/posicao.js',
+  '/js/instalacao.js', '/js/offline.js', '/js/borrar.js', '/js/exportar.js', '/js/leituras.js', '/js/historico.js', '/js/telas/solicitacoes.js', '/js/mapa.js', '/js/ocorrencias.js', '/js/orgaos.js', '/js/posicao.js', '/js/tinta.js', '/js/dano.js', '/js/pintura.js', '/js/descarte.js', '/js/faixa-inteira.js', '/js/faixa-worker.js',
   '/js/telas/inicio.js', '/js/telas/captura.js', '/js/telas/revisao.js', '/js/telas/documento.js',
   '/icones/icone.svg', '/icones/icone-192.png', '/icones/rua.svg',
 ];

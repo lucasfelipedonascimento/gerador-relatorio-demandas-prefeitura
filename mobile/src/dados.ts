@@ -1,8 +1,9 @@
-import Mapeamento, { type Correcao, type Registro } from '../modules/mapeamento';
+import Mapeamento, { type Correcao, type Registro, type ResumoLeituras } from '../modules/mapeamento';
+import { viaEmDuvida } from './orgaos';
 
 // Mesmas regras e textos do PWA (public/js).
 
-export const TIPOS: Record<string, { nome: string; curto: string; experimental?: boolean }> = {
+export const TIPOS: Record<string, { nome: string; curto: string; visto?: string; experimental?: boolean }> = {
   buraco: { nome: 'Buraco na via', curto: 'Buraco' },
   rachadura: { nome: 'Rachadura no asfalto', curto: 'Rachadura', experimental: true },
   lixo: { nome: 'Lixo acumulado', curto: 'Lixo' },
@@ -11,7 +12,9 @@ export const TIPOS: Record<string, { nome: string; curto: string; experimental?:
   bueiro: { nome: 'Bueiro aberto ou danificado', curto: 'Bueiro' },
   iluminacao: { nome: 'Iluminação pública com defeito', curto: 'Iluminação' },
   faixa: { nome: 'Faixa de pedestre apagada', curto: 'Faixa apagada', experimental: true },
-  lombada: { nome: 'Lombada com pintura apagada', curto: 'Lombada apagada' },
+  linha: { nome: 'Linha da rua com pintura apagada', curto: 'Linha apagada', experimental: true },
+  ciclofaixa: { nome: 'Ciclofaixa com pintura apagada', curto: 'Ciclofaixa apagada', experimental: true },
+  lombada: { nome: 'Lombada com pintura apagada', curto: 'Lombada apagada', visto: 'Lombada', experimental: true },
   semaforo: { nome: 'Pedido de instalação de semáforo', curto: 'Novo semáforo' },
   sinalizacao: { nome: 'Pedido de sinalização (placa, faixa ou lombada)', curto: 'Nova sinalização' },
   pichacao: { nome: 'Pichação', curto: 'Pichação', experimental: true },
@@ -22,6 +25,28 @@ export const TIPOS: Record<string, { nome: string; curto: string; experimental?:
   alagamento: { nome: 'Alagamento ou água acumulada', curto: 'Alagamento', experimental: true },
   esgoto: { nome: 'Vazamento de água ou esgoto', curto: 'Vazamento/esgoto' },
 };
+
+/** Tipos que a IA contorna em cores: a cor (a mesma de Tinta.kt), o nome na lista de cores, o que é e a frase da revisão. */
+export const CONTORNOS: Record<string, { cor: string; nome: string; oque: string; visto: string }> = {
+  entulho: { cor: '#ff8a1f', nome: 'Entulho', oque: 'Restos de obra jogados na rua', visto: 'Restos de obra no chão' },
+  lixo: { cor: '#ff50d8', nome: 'Lixo', oque: 'Sacos, caixas e restos acumulados', visto: 'Sacos, caixas e restos' },
+  poda: { cor: '#35d0ff', nome: 'Galhos', oque: 'Monte no chão, para coleta de poda', visto: 'Monte no chão para coleta' },
+  pichacao: { cor: '#a98bff', nome: 'Pichação e grafite', oque: 'Escrita ou desenho em muro e parede', visto: 'Escrita ou desenho na parede' },
+  mato: { cor: '#a6f03c', nome: 'Mato alto', oque: 'Mato que cresceu na calçada ou no terreno', visto: 'Mato crescido' },
+};
+/** `naoE`: a pessoa disse que a IA errou e que não é problema. Fica fora do documento. */
+export const NAO_E: Record<string, string> = { material: 'Material de obra', nada: 'Nenhum' };
+
+/** O que oferecer em "A IA errou?": [tipo ou motivo, texto]. */
+export function opcoesDe(r: Registro): [string, string][] {
+  if (r.manual || !CONTORNOS[r.tipo]) return [];
+  const tipos = (r.tipoIA || r.tipo) === 'pichacao' ? ['pichacao'] : ['lixo', 'entulho', 'poda', 'mato'];
+  return [...tipos.map((t): [string, string] => [t, t === 'pichacao' ? TIPOS[t].curto : CONTORNOS[t].nome]),
+    ...Object.entries(NAO_E).filter(([k]) => k === 'nada' || tipos.length > 1)];
+}
+
+/** A IA acha a lombada, mas não sabe se a tinta está gasta: quem responde é a pessoa, na revisão. */
+export const nomeDe = (r: Registro) => r.naoE === 'material' ? 'Material de obra' : r.naoE ? 'Não é problema' : r.pintura === 'conferir' ? 'Lombada' : r.pintura === 'boa' ? 'Lombada com pintura boa' : TIPOS[r.tipo].nome;
 
 export const MAX_FOTOS = 10;
 export const SEM_BAIRRO = 'Sem bairro';
@@ -152,6 +177,18 @@ export function marcarAnteriores(todos: Registro[]): Registro[] {
 export const jaMapeados = (itens: Registro[]) => {
   const n = itens.filter((r) => r.antes).length;
   return n ? ` · ${plural(n, 'já mapeado antes', 'já mapeados antes')}` : '';
+};
+
+export const aConferir = (itens: Registro[]) => {
+  const n = itens.filter((r) => r.pintura === 'conferir').length;
+  const vias = itens.filter(viaEmDuvida).length;
+  return (n ? ` · ${plural(n, 'lombada a conferir', 'lombadas a conferir')}` : '') + (vias ? ` · ${plural(vias, 'via a confirmar', 'vias a confirmar')}` : '');
+};
+
+/** Uma linha para o resumo do dia. */
+export const textoLeituras = (r: ResumoLeituras) => {
+  const n = (v: number) => v.toLocaleString('pt-BR');
+  return `Leitura da IA: ${n(r.mediaMs)} ms em média, até ${n(r.noventaMs)} ms em 9 de cada 10 fotos${r.metrosEntreLeituras ? `, uma a cada ${n(r.metrosEntreLeituras)} m` : ''}.`;
 };
 
 /** Distância em metros (aproximação plana, exata o bastante dentro da cidade). */

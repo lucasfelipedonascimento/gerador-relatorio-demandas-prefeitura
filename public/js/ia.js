@@ -32,9 +32,22 @@ export function carregarIA(aoAvancar) {
   return pronta.finally(() => ouvintes.delete(aoAvancar));
 }
 
-export async function analisar(canvas) {
+/** parado: com o celular parado dá para olhar mais coisas em cada foto. */
+export async function analisar(canvas, parado = false) {
   const imagem = await createImageBitmap(canvas);
-  return pedir({ acao: 'analisar', imagem }, [imagem]);
+  return pedir({ acao: 'analisar', imagem, parado }, [imagem]);
+}
+
+let daFaixa = null, seqFaixa = 0;
+const faixas = new Map();
+/** A faixa até o outro lado da rua, a partir de `inteira` da análise: { tinta, caixa, marca }, ou nulo se vale a medição que já veio. */
+export async function completarFaixa(entrada) {
+  if (!daFaixa) {
+    daFaixa = new Worker('/js/faixa-worker.js', { type: 'module' });
+    daFaixa.onmessage = ({ data: d }) => { if (d.erro) console.warn(d.erro); faixas.get(d.id)?.(d.ok || null); faixas.delete(d.id); };
+    daFaixa.onerror = (e) => { console.warn(e.message); faixas.forEach((ok) => ok(null)); faixas.clear(); daFaixa.terminate(); daFaixa = null; };
+  }
+  return new Promise((ok) => { const id = ++seqFaixa; faixas.set(id, ok); daFaixa.postMessage({ id, entrada }, [entrada.claro.buffer]); });
 }
 
 /** Pixela os rostos no próprio canvas. Se falhar, lança: nenhuma foto é guardada sem passar por aqui. */

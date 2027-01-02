@@ -1,30 +1,40 @@
 /** Roda os modelos fora da tela principal, para a câmera não travar. */
 import * as ort from '/vendor/ort/ort.wasm.min.mjs';
+import { FOLGA, N, daParaMedir, medirTinta, pintar, precisaPintar, reduzir } from '/js/tinta.js';
+import { LADO_MINIMO } from '/js/faixa-inteira.js';
+import { G, lerPinturas, parteFaixa, podeTerFaixa } from '/js/pintura.js';
+import { daParaContornar, mapearDano } from '/js/dano.js';
+import { confirmarCena, juntarManchas, juntarQuadrados, lerDescarte, lerPichacao, talvezPichacao } from '/js/descarte.js';
 
 ort.env.wasm.wasmPaths = '/vendor/ort/';
 ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, Math.max(1, (navigator.hardwareConcurrency || 2) - 1)) : 1;
 
 const LADO = 640, LADO_CENA = 224;
+const MESMO = 0.6; // parte da caixa menor coberta pela outra para as duas serem o mesmo problema
 const MEDIA = [0.48145466, 0.4578275, 0.40821073], DESVIO = [0.26862954, 0.26130258, 0.27577711];
 const LIMIAR_CENA = 0.6;
 // cortes escolhidos nas fotos de validação do treino, na ordem das classes de cada modelo
-const VIAS = { tipos: ['buraco', 'rachadura'], cortes: [0.5, 0.5], soRua: true };
-// a classe de placa do cidade.onnx não é mais usada: o corte 2 nunca é alcançado
-const CIDADE = { tipos: ['pichacao', 'placa'], cortes: [0.7, 2], soRua: false };
-// entulho pequeno e distante, visto de carro ou moto (experimental): só a classe de entulho é usada
-const ENTULHO = { tipos: ['lixo', 'entulho', 'poda'], cortes: [2, 0.8, 2], soRua: false };
+const VIAS = { tipos: ['buraco', 'rachadura'], cortes: [0.53, 0.5], soRua: true };
+// acha qualquer faixa de pedestre; quem diz se está apagada é o classificador, com a medição de tinta (tinta.js)
+const FAIXA = { tipos: ['faixa'], cortes: [0.5], soRua: true };
+// segunda opinião da faixa: com nota menor que FAIXA_CERTA, o modelo de pintura também tem de ver faixa nesta parte da caixa
+const FAIXA_CERTA = 0.7, FAIXA_PARTE = 0.1;
+const LADO_PINTURA = 512; // linhas, ciclofaixa, lombada, piso e a segunda opinião da faixa (pintura.js)
+const CONFERIDAS = 3, FOLGA_MANCHA = 1.15, NADA = 0.5; // a mancha de lixo ou entulho com chance de não ser nada a partir daí sai
+const LIMIAR_TRAVA = 0.4; // pessoa, bicicleta e moto: o que está dentro delas não é pichação
 // placa em duas etapas (experimental): um modelo acha a placa, outro diz se o recorte está danificado
-const LIMIAR_PLACA = 0.5, LIMIAR_DANO = 0.8, LADO_RECORTE = 224, MARGEM_PLACA = 0.15;
-const LIMIAR_FAIXA = 0.8; // experimental: corte escolhido nas fotos de validação do treino
+const LIMIAR_PLACA = 0.5, LIMIAR_DANO = 0.8, LADO_RECORTE = 224, MARGEM_RECORTE = 0.15;
+const LADO_MARCA = 960; // maior lado da imagem com a medição de tinta ou o contorno do estrago
 
-let vias, cidade, cena, frases, novos, ehEntulho, rosto, faixa, placa, estadoPlaca, entulho, placaCarro, veiculo;
+let vias, areaDano, pichacao, cena, frases, novos, ehEntulho, rosto, faixa, areaFaixa, estadoFaixa, placa, estadoPlaca, descarte, placaCarro, veiculo, pintura;
 const LIMIAR_ROSTO = 0.5; // baixo de propósito: borrar um pouco a mais custa menos que mostrar um rosto
 const LIMIAR_PLACA_CARRO = 0.3;
 const LIMIAR_VEICULO = 0.15; // baixo de propósito: carro borrado ou cortado ainda conta
 const telaDet = new OffscreenCanvas(LADO, LADO).getContext('2d', { willReadFrequently: true });
+const telaPintura = new OffscreenCanvas(LADO_PINTURA, LADO_PINTURA).getContext('2d', { willReadFrequently: true });
 const telaCena = new OffscreenCanvas(LADO_CENA, LADO_CENA).getContext('2d', { willReadFrequently: true });
-const telaPlaca = new OffscreenCanvas(LADO_RECORTE, LADO_RECORTE).getContext('2d', { willReadFrequently: true });
-telaPlaca.imageSmoothingQuality = 'high'; // o recorte pode ser bem maior que 224 px
+const telaRecorte = new OffscreenCanvas(LADO_RECORTE, LADO_RECORTE).getContext('2d', { willReadFrequently: true });
+telaRecorte.imageSmoothingQuality = 'high'; // o recorte pode ser bem maior que 224 px
 
 function tensor(ctx, lado, media, desvio) {
   const px = ctx.getImageData(0, 0, lado, lado).data, n = lado * lado, v = new Float32Array(3 * n);
@@ -33,42 +43,198 @@ function tensor(ctx, lado, media, desvio) {
 }
 
 /**
- * Detector de várias classes: a candidata mais forte de cada uma, acima do corte.
+ * Detector de várias classes. Um achado por classe: a caixa mais forte e, em `outras`, as demais do mesmo tipo
+ * na mesma foto, como um segundo buraco.
  * A imagem é esticada para 640 px, como no treino. Com `soRua`, em foto em pé olha só o quadrado de baixo.
  */
 async function detectar(sessao, img, { tipos, cortes, soRua }) {
   const alto = soRua ? Math.min(img.height, img.width) : img.height, topo = img.height - alto;
   telaDet.drawImage(img, 0, topo, img.width, alto, 0, 0, LADO, LADO);
-  const { notas, caixas } = await sessao.run({ images: tensor(telaDet, LADO, [0, 0, 0], [1, 1, 1]) }); // notas: [1, n, classes]
+  const { notas, caixas } = await correr(sessao, { images: tensor(telaDet, LADO, [0, 0, 0], [1, 1, 1]) }); // notas: [1, n, classes]
   return tipos.flatMap((tipo, c) => {
-    let m = -1, conf = cortes[c];
-    for (let i = 0; i < notas.dims[1]; i++) {
-      const v = notas.data[i * tipos.length + c];
-      if (v >= conf) { conf = v; m = i; }
+    const nota = (i) => notas.data[i * tipos.length + c];
+    const fortes = Array.from({ length: notas.dims[1] }, (_, i) => i).filter((i) => nota(i) >= cortes[c]).sort((a, b) => nota(b) - nota(a));
+    const vistas = [], notasVistas = [];
+    for (const m of fortes) {
+      const [cx, cy, cw, ch] = caixas.data.subarray(m * 4, m * 4 + 4);
+      const x = Math.max(0, cx - cw / 2), y = Math.max(0, cy - ch / 2);
+      const q = [x, (topo + y * alto) / img.height, Math.min(1 - x, cw), (Math.min(1 - y, ch) * alto) / img.height];
+      if (vistas.every((o) => cobertura(q, o) < MESMO)) { vistas.push(q); notasVistas.push(nota(m)); }
     }
-    if (m < 0) return [];
-    const [cx, cy, cw, ch] = caixas.data.subarray(m * 4, m * 4 + 4);
-    const x = Math.max(0, cx - cw / 2), y = Math.max(0, cy - ch / 2);
-    return [{ tipo, conf, caixa: [x, (topo + y * alto) / img.height, Math.min(1 - x, cw), (Math.min(1 - y, ch) * alto) / img.height] }];
+    return vistas.length ? [{ tipo, conf: nota(fortes[0]), caixa: vistas[0], outras: vistas.slice(1), notas: notasVistas }] : [];
   });
 }
 
-/** Faixa de pedestre apagada (experimental). Devolve a candidata mais forte acima do corte. */
-async function acharFaixa(img) {
-  // em pé, olha só o quadrado de baixo, onde está a rua; deitado, a foto inteira
-  const alto = Math.min(img.height, img.width), topo = img.height - alto;
-  const esc = LADO / Math.max(img.width, alto), w = img.width * esc, h = alto * esc;
-  const dx = (LADO - w) / 2, dy = (LADO - h) / 2;
-  telaDet.fillStyle = 'rgb(114,114,114)'; telaDet.fillRect(0, 0, LADO, LADO);
-  telaDet.drawImage(img, 0, topo, img.width, alto, dx, dy, w, h);
-  const { notas, caixas } = await faixa.run({ images: tensor(telaDet, LADO, [0, 0, 0], [1, 1, 1]) });
-  let m = -1, conf = LIMIAR_FAIXA;
-  notas.data.forEach((v, i) => { if (v >= conf) { conf = v; m = i; } });
-  if (m < 0) return null;
-  const [cx, cy, cw, ch] = caixas.data.subarray(m * 4, m * 4 + 4);
-  const x = Math.max(0, ((cx - cw / 2) * LADO - dx) / w), y = Math.max(0, ((cy - ch / 2) * LADO - dy) / h);
-  const larg = Math.min(1 - x, (cw * LADO) / w), alt = Math.min(1 - y, (ch * LADO) / h);
-  return { tipo: 'faixa', conf, caixa: [x, (topo + y * alto) / img.height, larg, (alt * alto) / img.height] };
+/** Quanto da menor caixa [x, y, largura, altura] está dentro da outra: pega também a parte marcada de novo dentro do todo. */
+function cobertura(a, b) {
+  const i = Math.max(0, Math.min(a[0] + a[2], b[0] + b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[1] + a[3], b[1] + b[3]) - Math.max(a[1], b[1]));
+  const m = Math.min(a[2] * a[3], b[2] * b[3]);
+  return m > 0 ? i / m : 1;
+}
+
+/** Recorte da caixa com folga, em pixels da foto: [x, y, largura, altura]. */
+function comFolga(img, [x, y, l, a]) {
+  const x1 = Math.floor(Math.max(x - l * FOLGA, 0) * img.width), y1 = Math.floor(Math.max(y - a * FOLGA, 0) * img.height);
+  const x2 = Math.min(Math.ceil((x + l * (1 + FOLGA)) * img.width), img.width);
+  const y2 = Math.min(Math.ceil((y + a * (1 + FOLGA)) * img.height), img.height);
+  return [x1, y1, x2 - x1, y2 - y1];
+}
+
+/** Roda um segmentador no recorte: a imagem reduzida e a nota de cada ponto. */
+async function segmentar(sessao, img, [x, y, largura, altura]) {
+  const tela = new OffscreenCanvas(largura, altura).getContext('2d', { willReadFrequently: true });
+  tela.drawImage(img, x, y, largura, altura, 0, 0, largura, altura);
+  const rgb = reduzir(tela.getImageData(0, 0, largura, altura).data, largura, altura);
+  const { area } = await correr(sessao, { images: new ort.Tensor('float32', rgb, [1, 3, N, N]) });
+  return { rgb, area: area.data };
+}
+
+/** Põe no buraco ou na rachadura o desenho do contorno de cada caixa. Longe demais, fica só a caixa. */
+async function contornar(img, achado) {
+  const partes = [];
+  for (const caixa of [achado.caixa, ...achado.outras]) {
+    if (!daParaContornar(caixa[2] * img.width, caixa[3] * img.height)) continue;
+    const recorte = comFolga(img, caixa);
+    const mapa = mapearDano((await segmentar(areaDano, img, recorte)).area, VIAS.tipos.indexOf(achado.tipo));
+    if (mapa) partes.push({ mapa, recorte });
+  }
+  return partes.length ? { ...achado, marca: await desenharMarca(img, partes) } : achado;
+}
+
+/** Um quadrado da foto (em pé) ou ela inteira (deitada), no tamanho que os modelos de pintura, descarte e pichação leem. */
+function quadrado(img, topo) {
+  telaPintura.imageSmoothingQuality = 'high';
+  telaPintura.drawImage(img, 0, topo, img.width, Math.min(img.height, img.width), 0, 0, LADO_PINTURA, LADO_PINTURA);
+  return tensor(telaPintura, LADO_PINTURA, [0, 0, 0], [1, 1, 1]);
+}
+const doQuadrado = (img, [x, y, l, a]) => { const k = Math.min(img.height, img.width) / img.height; return [x, 1 - k + y * k, l, a * k]; };
+const noQuadrado = (img, [x, y, l, a]) => { const k = Math.min(img.height, img.width) / img.height; return [x, (y - 1 + k) / k, l, a / k]; };
+
+let tempos = {}; // ms de cada modelo na leitura atual
+const nomes = new Map();
+/** Roda um modelo e soma o tempo dele na leitura atual. */
+async function correr(sessao, entradas) {
+  const t = performance.now(), r = await sessao.run(entradas), nome = nomes.get(sessao) || 'outro';
+  tempos[nome] = (tempos[nome] || 0) + performance.now() - t;
+  return r;
+}
+
+/** Manchas de descarte.js em achados, com o contorno de cada tipo. */
+async function emAchados(img, manchas) {
+  const achados = [], alto = Math.min(img.height, img.width);
+  for (const { tipo, conf, caixas, mapa } of juntarManchas(manchas)) {
+    const [caixa, ...outras] = caixas.map((c) => doQuadrado(img, c));
+    achados.push({ tipo, conf, caixa, outras, marca: await desenharMarca(img, [{ mapa, lado: G, recorte: [0, img.height - alto, img.width, alto] }]) });
+  }
+  return achados;
+}
+
+const ehSujeira = (a) => a.tipo === 'lixo' || a.tipo === 'entulho';
+
+/** Segunda conferência de lixo e entulho: olha de perto as maiores manchas e tira as que não parecem nada. */
+async function conferir(img, manchas) {
+  const certas = manchas.filter((m) => !ehSujeira(m)), topo = img.height - Math.min(img.height, img.width);
+  for (const m of manchas.filter(ehSujeira).slice(0, CONFERIDAS)) {
+    const [x, y, l, a] = doQuadrado(img, m.caixa), lado = Math.max(l * img.width, a * img.height) * FOLGA_MANCHA;
+    const x1 = Math.max(0, Math.floor((x + l / 2) * img.width - lado / 2)), y1 = Math.max(topo, Math.floor((y + a / 2) * img.height - lado / 2));
+    const x2 = Math.min(img.width, Math.ceil((x + l / 2) * img.width + lado / 2)), y2 = Math.min(img.height, Math.ceil((y + a / 2) * img.height + lado / 2));
+    telaCena.drawImage(img, x1, y1, x2 - x1, y2 - y1, 0, 0, LADO_CENA, LADO_CENA);
+    const e = (await correr(cena, { pixel_values: tensor(telaCena, LADO_CENA, MEDIA, DESVIO) })).image_embeds.data;
+    if (chanceNaCena(e, Math.hypot(...e), 'nada') < NADA) certas.push(m);
+  }
+  return certas;
+}
+
+/**
+ * A cena inteira acusa lixo ou entulho até em areia de obra: só vale o que o modelo de contorno também enxerga, mesmo
+ * fraco. `d`, `manchas` e `vistos`: o que ele já respondeu, leu e entregou nesta foto.
+ */
+async function olharCena(img, { p, d, manchas, vistos }) {
+  const achados = await classificarCena(img), suspeito = achados.find(ehSujeira);
+  const fracas = suspeito && !manchas.some(ehSujeira) ? await emAchados(img, await conferir(img, confirmarCena(d, p, suspeito.tipo, suspeito.conf))) : [];
+  return [...fracas, ...achados.filter((a) => !ehSujeira(a) && vistos.every((v) => v.tipo !== a.tipo))].map((a) => ({ ...a, daCena: true }));
+}
+
+/** Pichação e grafite, com contorno. O desenho da placa, a bicicleta e a tatuagem ficam de fora. */
+async function acharPichacao(img, chao) {
+  const ver = async (images) => (await correr(pichacao, { images })).pichacao.data, k = Math.min(1, img.width / img.height);
+  let q = await ver(chao);
+  if (k < 1) q = juntarQuadrados(await ver(quadrado(img, 0)), q, k);
+  if (!talvezPichacao(q, k)) return [];
+  const { caixas, outros } = await rodarEsticada(veiculo, img), n = outros.dims[2];
+  const gente = Array.from({ length: outros.dims[1] }, (_, i) => i).filter((i) => Math.max(...outros.data.subarray(i * n, i * n + n)) >= LIMIAR_TRAVA)
+    .map((i) => { const [cx, cy, w, h] = caixas.data.subarray(i * 4, i * 4 + 4); return [cx - w / 2, cy - h / 2, w, h]; });
+  const placas = (await achadasEm(placa, img, LIMIAR_PLACA)).map(([x1, y1, x2, y2]) => [x1, y1, x2 - x1, y2 - y1]);
+  const r = lerPichacao(q, [...gente, ...placas], k);
+  return r ? [{ tipo: r.tipo, conf: r.conf, caixa: r.caixas[0], outras: r.caixas.slice(1), marca: await desenharMarca(img, [{ mapa: r.mapa, lado: G, recorte: [0, 0, img.width, img.height] }]) }] : [];
+}
+
+/** Linha gasta, ciclofaixa apagada e lombada. */
+async function acharPinturas(img, p) {
+  const achados = [];
+  for (const { tipo, conf, caixas, mapa, detalhe } of lerPinturas(p)) {
+    const alto = Math.min(img.height, img.width), [caixa, ...outras] = caixas.map((c) => doQuadrado(img, c));
+    achados.push({ tipo, conf, caixa, outras, detalhe, marca: mapa ? await desenharMarca(img, [{ mapa, lado: G, recorte: [0, img.height - alto, img.width, alto] }]) : null });
+  }
+  return achados;
+}
+
+/**
+ * Faixas de pedestre (experimental). `achado`: as que precisam de pintura, a mais gasta primeiro. `inteira`: o que
+ * faixa-worker.js precisa para levar a faixa até o outro lado da rua, com a medição certa das listras que faltam.
+ */
+async function acharFaixas(img, p) {
+  const [achado] = await detectar(faixa, img, FAIXA);
+  const medidas = [];
+  for (const [i, caixa] of (achado ? [achado.caixa, ...achado.outras] : []).entries()) {
+    if (achado.notas[i] < FAIXA_CERTA && parteFaixa(p, noQuadrado(img, caixa)) < FAIXA_PARTE) continue; // seta, zebrado
+    if (!daParaMedir(caixa[2] * img.width, caixa[3] * img.height)) continue; // longe demais
+    const recorte = comFolga(img, caixa);
+    const { rgb, area } = await segmentar(areaFaixa, img, recorte);
+    const medida = medirTinta(rgb, area);
+    if (!medida) continue;
+    const { mapa, grade, ...tinta } = medida;
+    tinta.gasta = await chanceDeDano(estadoFaixa, img, [caixa[0], caixa[1], caixa[0] + caixa[2], caixa[1] + caixa[3]]);
+    medidas.push({ caixa, tinta, mapa, grade, recorte, conf: achado.notas[i] });
+  }
+  if (!medidas.length) return {};
+  const gastas = medidas.filter((m) => precisaPintar(m.tinta)).sort((a, b) => b.tinta.gasta - a.tinta.gasta);
+  const principal = gastas[0] || medidas.reduce((a, b) => (b.caixa[2] * b.caixa[3] > a.caixa[2] * a.caixa[3] ? b : a));
+  const inteira = juntarInteira(img, p, principal, gastas.slice(1));
+  if (!gastas.length) return { inteira };
+  return {
+    inteira,
+    achado: {
+      tipo: 'faixa', conf: principal.conf, caixa: principal.caixa, outras: gastas.slice(1).map((g) => g.caixa),
+      tinta: principal.tinta, marca: await desenharMarca(img, gastas),
+    },
+  };
+}
+
+/** O quadrado de baixo da foto e as contas da medição, na escala em que faixa-inteira.js trabalha. */
+function juntarInteira(img, p, { grade, recorte: [x, y, l, a], tinta, caixa, conf }, outras) {
+  const lado = Math.min(img.width, img.height), topo = img.height - lado, escala = Math.max(1, LADO_MINIMO / lado);
+  const w = Math.round(img.width * escala), h = Math.round(lado * escala), tela = new OffscreenCanvas(w, h).getContext('2d', { willReadFrequently: true });
+  tela.imageSmoothingQuality = 'high';
+  tela.drawImage(img, 0, topo, img.width, lado, 0, 0, w, h);
+  const px = tela.getImageData(0, 0, w, h).data, claro = new Uint8Array(w * h);
+  for (let i = 0; i < claro.length; i++) claro[i] = Math.min(px[4 * i], px[4 * i + 1], px[4 * i + 2]);
+  return {
+    claro, w, h, grade, escala, alto: img.height * escala, pintura: p, tinta, caixa, conf,
+    recorte: [x, y - topo, x + l, y - topo + a].map((v) => v * escala), outras: outras.map((o) => ({ mapa: o.mapa, recorte: o.recorte })),
+  };
+}
+
+/** Os mapas (medição da faixa ou contorno do estrago) numa imagem transparente do formato da foto, para a revisão mostrar por cima dela. */
+function desenharMarca(img, partes) {
+  const escala = Math.min(1, LADO_MARCA / Math.max(img.width, img.height));
+  const tela = new OffscreenCanvas(Math.round(img.width * escala), Math.round(img.height * escala)), g = tela.getContext('2d');
+  for (const { mapa, recorte, lado = N } of partes) {
+    const pequena = new OffscreenCanvas(lado, lado);
+    pequena.getContext('2d').putImageData(new ImageData(pintar(mapa), lado, lado), 0, 0);
+    g.drawImage(pequena, ...recorte.map((v) => v * escala));
+  }
+  return tela.convertToBlob({ type: 'image/png' });
 }
 
 /** Sobreposição de duas caixas [x1, y1, x2, y2]: área comum dividida pela área total. */
@@ -81,7 +247,7 @@ function sobreposicao(a, b) {
 /** Roda um detector com a foto inteira esticada para 640 px. */
 function rodarEsticada(sessao, img) {
   telaDet.drawImage(img, 0, 0, img.width, img.height, 0, 0, LADO, LADO);
-  return sessao.run({ images: tensor(telaDet, LADO, [0, 0, 0], [1, 1, 1]) });
+  return correr(sessao, { images: tensor(telaDet, LADO, [0, 0, 0], [1, 1, 1]) });
 }
 
 /** Caixas [x1, y1, x2, y2] de um detector de uma classe, a partir da nota mínima. */
@@ -109,29 +275,36 @@ async function soEmVeiculos(img, candidatas) {
   });
 }
 
-/** Placa de trânsito danificada (experimental). Olha cada placa achada e devolve a de maior chance de dano. */
+/** Nota de um classificador de estado (placa danificada, faixa gasta) para o que está na caixa [x1, y1, x2, y2]. */
+async function chanceDeDano(sessao, img, q) {
+  // recorte com 15% de folga, como no treino
+  const mx = (q[2] - q[0]) * MARGEM_RECORTE, my = (q[3] - q[1]) * MARGEM_RECORTE;
+  const x1 = Math.floor(Math.max(q[0] - mx, 0) * img.width), y1 = Math.floor(Math.max(q[1] - my, 0) * img.height);
+  const x2 = Math.min(Math.floor(Math.min(q[2] + mx, 1) * img.width) + 1, img.width);
+  const y2 = Math.min(Math.floor(Math.min(q[3] + my, 1) * img.height) + 1, img.height);
+  telaRecorte.drawImage(img, x1, y1, x2 - x1, y2 - y1, 0, 0, LADO_RECORTE, LADO_RECORTE);
+  const { dano } = await correr(sessao, { images: tensor(telaRecorte, LADO_RECORTE, [0, 0, 0], [1, 1, 1]) });
+  return dano.data[0];
+}
+
+/** Placas de trânsito danificadas (experimental). Olha cada placa achada; a de maior chance de dano vem primeiro. */
 async function acharPlacaDanificada(img) {
   const { notas, caixas } = await rodarEsticada(placa, img);
   const candidatas = [...notas.data.keys()].filter((i) => notas.data[i] >= LIMIAR_PLACA)
     .sort((a, b) => notas.data[b] - notas.data[a]);
   const vistas = [];
-  let melhor = null;
+  const danificadas = [];
   for (const i of candidatas) {
     const [cx, cy, cw, ch] = caixas.data.subarray(i * 4, i * 4 + 4);
     const q = [Math.max(cx - cw / 2, 0), Math.max(cy - ch / 2, 0), Math.min(cx + cw / 2, 1), Math.min(cy + ch / 2, 1)];
     if (vistas.some((o) => sobreposicao(q, o) >= 0.5)) continue; // a mesma placa de novo
     vistas.push(q);
-    // recorte com 15% de folga, como no treino
-    const mx = (q[2] - q[0]) * MARGEM_PLACA, my = (q[3] - q[1]) * MARGEM_PLACA;
-    const x1 = Math.floor(Math.max(q[0] - mx, 0) * img.width), y1 = Math.floor(Math.max(q[1] - my, 0) * img.height);
-    const x2 = Math.min(Math.floor(Math.min(q[2] + mx, 1) * img.width) + 1, img.width);
-    const y2 = Math.min(Math.floor(Math.min(q[3] + my, 1) * img.height) + 1, img.height);
-    telaPlaca.drawImage(img, x1, y1, x2 - x1, y2 - y1, 0, 0, LADO_RECORTE, LADO_RECORTE);
-    const { dano } = await estadoPlaca.run({ images: tensor(telaPlaca, LADO_RECORTE, [0, 0, 0], [1, 1, 1]) });
-    const conf = dano.data[0];
-    if (conf >= LIMIAR_DANO && conf > (melhor?.conf ?? 0)) melhor = { tipo: 'placa', conf, caixa: [q[0], q[1], q[2] - q[0], q[3] - q[1]] };
+    const conf = await chanceDeDano(estadoPlaca, img, q);
+    if (conf >= LIMIAR_DANO) danificadas.push({ conf, caixa: [q[0], q[1], q[2] - q[0], q[3] - q[1]] });
   }
-  return melhor;
+  if (!danificadas.length) return null;
+  const [principal, ...demais] = danificadas.sort((a, b) => b.conf - a.conf);
+  return { tipo: 'placa', ...principal, outras: demais.map((d) => d.caixa) };
 }
 
 /** Recortes quadrados encostados na base da imagem, onde ficam a rua e a calçada. */
@@ -147,12 +320,12 @@ function parte(e, norma, lista, n) {
   return p.slice(0, n).reduce((a, b) => a + b, 0) / p.reduce((a, b) => a + b, 0);
 }
 
-/** Chance de ser entulho, pela cabeça treinada sobre o vetor do cena.onnx (public/modelos/cena-entulho.json). */
-function chanceDeEntulho(e, norma) {
+/** Chance de ser `classe` (nada, lixo, entulho ou galhos), pela cabeça treinada sobre o vetor do cena.onnx (public/modelos/cena-entulho.json). */
+function chanceNaCena(e, norma, classe) {
   const { classes, escala, pesos, vies } = ehEntulho;
   const s = pesos.map((linha, c) => vies[c] + (escala * linha.reduce((acc, w, i) => acc + w * e[i], 0)) / norma);
   const topo = Math.max(...s), p = s.map((x) => Math.exp(x - topo));
-  return p[classes.indexOf('entulho')] / p.reduce((a, b) => a + b);
+  return p[classes.indexOf(classe)] / p.reduce((a, b) => a + b);
 }
 
 /** Lixo, entulho ou mato (só o mais provável) e os tipos novos, que são julgados um a um. */
@@ -161,9 +334,9 @@ async function classificarCena(img) {
   let entulhado = 0;
   for (const [x, y, m] of recortes(img)) {
     telaCena.drawImage(img, x, y, m, m, 0, 0, LADO_CENA, LADO_CENA);
-    const e = (await cena.run({ pixel_values: tensor(telaCena, LADO_CENA, MEDIA, DESVIO) })).image_embeds.data;
+    const e = (await correr(cena, { pixel_values: tensor(telaCena, LADO_CENA, MEDIA, DESVIO) })).image_embeds.data;
     const norma = Math.hypot(...e);
-    entulhado = Math.max(entulhado, chanceDeEntulho(e, norma));
+    entulhado = Math.max(entulhado, chanceNaCena(e, norma, 'entulho'));
     const s = frases.emb.map((f) => 100 * f.reduce((acc, fx, i) => acc + fx * e[i], 0) / norma);
     const topo = Math.max(...s), p = s.map((x2) => Math.exp(x2 - topo)), total = p.reduce((a, b) => a + b);
     const soma = {};
@@ -193,7 +366,7 @@ async function ehParalelepipedo(img) {
   let soma = 0;
   for (const x of [0, (w - m) / 2, w - m]) {
     telaCena.drawImage(img, x, h - m, m, m, 0, 0, LADO_CENA, LADO_CENA);
-    const e = (await cena.run({ pixel_values: tensor(telaCena, LADO_CENA, MEDIA, DESVIO) })).image_embeds.data;
+    const e = (await correr(cena, { pixel_values: tensor(telaCena, LADO_CENA, MEDIA, DESVIO) })).image_embeds.data;
     soma += parte(e, Math.hypot(...e), [...emb, ...contra], emb.length);
   }
   return soma / 3 >= corte;
@@ -286,16 +459,48 @@ async function baixar(url, aoAvancar) {
 let fila = Promise.resolve();
 self.onmessage = ({ data }) => { fila = fila.then(() => atender(data)); };
 
-async function atender({ id, acao, imagem }) {
+let vez = 0; // de quem é a vez no revezamento
+const REVEZAM = [
+  { tipos: () => [...new Set(frases.classes), 'entulho', ...novos.tipos.map((t) => t.tipo)].map((t) => `cena:${t}`), rodar: olharCena },
+  { tipos: () => ['pichacao'], rodar: (img, { chao }) => acharPichacao(img, chao) },
+  { tipos: () => ['placa'], rodar: async (img) => [await acharPlacaDanificada(img)] },
+];
+
+/**
+ * O que está no chão e passa depressa (buraco, rachadura, faixa, linhas, lombada, entulho, lixo, galhos e mato) é
+ * procurado em toda foto. O resto se reveza, um por foto, ou dois com o celular parado. olhados: os tipos que esta foto poderia mostrar.
+ */
+async function olhar(imagem, parado) {
+  const chao = quadrado(imagem, imagem.height - Math.min(imagem.height, imagem.width));
+  const p = (await correr(pintura, { images: chao })).pintura.data, doAsfalto = await detectar(vias, imagem, VIAS);
+  let buraco = doAsfalto.find((a) => a.tipo === 'buraco');
+  let rachadura = doAsfalto.find((a) => a.tipo === 'rachadura');
+  if (rachadura && await ehParalelepipedo(imagem)) rachadura = undefined;
+  if (buraco) buraco = await contornar(imagem, buraco);
+  if (rachadura) rachadura = await contornar(imagem, rachadura);
+  const { achado: apagada, inteira } = parado || podeTerFaixa(p) ? await acharFaixas(imagem, p) : {}, pinturas = await acharPinturas(imagem, p);
+  const d = (await correr(descarte, { images: chao })).descarte.data, manchas = lerDescarte(d, p), vistos = await emAchados(imagem, await conferir(imagem, manchas));
+  const olhados = ['buraco', 'rachadura', 'faixa', 'linha', 'ciclofaixa', 'lombada', 'entulho', 'lixo', 'poda', 'mato'], resto = [...vistos];
+  for (let i = 0; i < (parado ? 2 : 1); i++) {
+    const r = REVEZAM[vez++ % REVEZAM.length];
+    olhados.push(...r.tipos()); resto.push(...await r.rodar(imagem, { p, d, manchas, vistos, chao }));
+  }
+  // a ordem importa: a tela da câmera destaca o primeiro achado
+  return { achados: [buraco, apagada, rachadura, ...pinturas, ...resto].filter(Boolean), olhados, inteira };
+}
+
+async function atender({ id, acao, imagem, parado }) {
   try {
     if (acao === 'carregar') {
-      const lido = [0, 0, 0, 0, 0, 0, 0, 0], total = 107.3e6; // tamanho somado dos oito modelos
+      const lido = Array(12).fill(0), total = 125.1e6; // tamanho somado dos doze modelos
       const avisar = (i) => (n) => { lido[i] = n; self.postMessage({ progresso: Math.min(1, lido.reduce((a, b) => a + b) / total) }); };
-      const [a, b, c, d, g, h, i, v, f, n, t] = await Promise.all([
+      const [a, b, c, d, g, h, i, v, l, e, m, o, f, n, t] = await Promise.all([
         baixar('/modelos/vias.onnx', avisar(0)), baixar('/modelos/cena.onnx', avisar(1)),
-        baixar('/modelos/faixa.onnx', avisar(2)), baixar('/modelos/cidade.onnx', avisar(3)),
+        baixar('/modelos/faixa.onnx', avisar(2)), baixar('/modelos/pichacao.onnx', avisar(3)),
         baixar('/modelos/placa.onnx', avisar(4)), baixar('/modelos/placa-estado.onnx', avisar(5)),
-        baixar('/modelos/entulho.onnx', avisar(6)), baixar('/modelos/veiculo.onnx', avisar(7)),
+        baixar('/modelos/descarte.onnx', avisar(6)), baixar('/modelos/veiculo.onnx', avisar(7)),
+        baixar('/modelos/pintura.onnx', avisar(8)), baixar('/modelos/faixa-estado.onnx', avisar(9)),
+        baixar('/modelos/faixa-area.onnx', avisar(10)), baixar('/modelos/dano-area.onnx', avisar(11)),
         fetch('/modelos/cena.json').then((r) => r.json()),
         fetch('/modelos/cena-novos.json').then((r) => r.json()),
         fetch('/modelos/cena-entulho.json').then((r) => r.json()),
@@ -304,15 +509,20 @@ async function atender({ id, acao, imagem }) {
       novos = n;
       ehEntulho = t;
       vias = await ort.InferenceSession.create(a, { executionProviders: ['wasm'] });
+      areaDano = await ort.InferenceSession.create(o, { executionProviders: ['wasm'] });
       cena = await ort.InferenceSession.create(b, { executionProviders: ['wasm'] });
       faixa = await ort.InferenceSession.create(c, { executionProviders: ['wasm'] });
-      cidade = await ort.InferenceSession.create(d, { executionProviders: ['wasm'] });
+      pichacao = await ort.InferenceSession.create(d, { executionProviders: ['wasm'] });
+      areaFaixa = await ort.InferenceSession.create(m, { executionProviders: ['wasm'] });
+      estadoFaixa = await ort.InferenceSession.create(e, { executionProviders: ['wasm'] });
       placa = await ort.InferenceSession.create(g, { executionProviders: ['wasm'] });
       estadoPlaca = await ort.InferenceSession.create(h, { executionProviders: ['wasm'] });
-      entulho = await ort.InferenceSession.create(i, { executionProviders: ['wasm'] });
+      descarte = await ort.InferenceSession.create(i, { executionProviders: ['wasm'] });
       veiculo = await ort.InferenceSession.create(v, { executionProviders: ['wasm'] });
+      pintura = await ort.InferenceSession.create(l, { executionProviders: ['wasm'] });
       rosto ??= await ort.InferenceSession.create('/modelos/rosto.onnx', { executionProviders: ['wasm'] });
       placaCarro ??= await ort.InferenceSession.create('/modelos/placa-carro.onnx', { executionProviders: ['wasm'] });
+      for (const [nome, x] of Object.entries({ vias, cena, faixa, pichacao, pintura, descarte, placa, veiculo, 'dano-area': areaDano, 'faixa-area': areaFaixa, 'faixa-estado': estadoFaixa, 'placa-estado': estadoPlaca })) nomes.set(x, nome);
       self.postMessage({ id, ok: true });
     } else if (acao === 'rostos') { // tudo o que se borra: rostos e placas de veículos
       const caixas = [...await acharRostos(imagem), ...await acharPlacasDeCarro(imagem)];
@@ -320,18 +530,10 @@ async function atender({ id, acao, imagem }) {
       self.postMessage({ id, ok: caixas });
     } else {
       const t = performance.now();
-      const doAsfalto = await detectar(vias, imagem, VIAS);
-      const buraco = doAsfalto.find((a) => a.tipo === 'buraco');
-      let rachadura = doAsfalto.find((a) => a.tipo === 'rachadura');
-      if (rachadura && await ehParalelepipedo(imagem)) rachadura = undefined;
-      const daCena = await classificarCena(imagem);
-      // o detector de entulho só entra quando a cena não mostrou lixo nem entulho
-      const distante = daCena.some((a) => a.tipo === 'lixo' || a.tipo === 'entulho') ? [] : await detectar(entulho, imagem, ENTULHO);
-      // a ordem importa: a tela da câmera destaca o primeiro achado
-      const achados = [buraco, ...daCena, ...distante, await acharFaixa(imagem), rachadura,
-        ...await detectar(cidade, imagem, CIDADE), await acharPlacaDanificada(imagem)].filter(Boolean);
+      tempos = {};
+      const { achados, olhados, inteira } = await olhar(imagem, parado);
       imagem.close();
-      self.postMessage({ id, ok: { achados, ms: Math.round(performance.now() - t) } });
+      self.postMessage({ id, ok: { achados, olhados, inteira, ms: Math.round(performance.now() - t), modelos: Object.fromEntries(Object.entries(tempos).map(([k, v]) => [k, Math.round(v)])) } }, inteira ? [inteira.claro.buffer] : []);
     }
   } catch (e) { self.postMessage({ id, erro: String(e?.message || e) }); }
 }
