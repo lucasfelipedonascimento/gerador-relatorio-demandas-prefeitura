@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import type { Registro } from '../modules/mapeamento';
-import { nomeDe, plural } from './dados';
+import { CONTORNOS, nomeDe, plural } from './dados';
 import { Cor, estilos } from './ui';
 
 const TEM = '#5fcf6a';
@@ -19,14 +19,17 @@ const porcento = (v: number) => `${Math.round(v * 100)}%` as const;
 export const medicaoDe = (r: Registro) => (r.tipo === 'faixa' ? r.tinta : null);
 
 const ehPintura = (r: Registro) => r.tipo === 'linha' || r.tipo === 'ciclofaixa';
-/** Tem o contorno do buraco, da rachadura ou da pintura gasta para mostrar; some se a pessoa trocou para outro tipo. */
-const temContorno = (r: Registro) => (r.tipo === 'buraco' || r.tipo === 'rachadura' || ehPintura(r)) && !r.tinta && !!r.marca;
+/** Tem contorno para mostrar; some se a pessoa trocou para um tipo que não tem ou disse que não é problema. */
+const temContorno = (r: Registro) => (r.tipo === 'buraco' || r.tipo === 'rachadura' || ehPintura(r) || !!CONTORNOS[r.tipo]) && !r.tinta && !r.naoE && !!r.marca;
+/** A cor do contorno de entulho, lixo, galhos, pichação e mato. Segue o tipo escolhido, mesmo que a IA tenha dito outro. */
+export const corDe = (r: Registro) => (temContorno(r) ? CONTORNOS[r.tipo]?.cor : undefined);
 /** Há marcação da IA para pôr por cima da foto. */
 export const temMarcacao = (r: Registro) => !!medicaoDe(r) || temContorno(r);
 
 /** Na lista: quanto resta de tinta na faixa ou, no buraco e na rachadura, que há um contorno para ver. */
 export function Tinta({ registro: r }: { registro: Registro }) {
   const m = medicaoDe(r);
+  if (corDe(r)) return <Text style={estilos.suave}>{CONTORNOS[r.tipo].visto}.</Text>;
   if (temContorno(r)) return <Text style={estilos.hora}>Toque na foto para ver a {ehPintura(r) ? 'pintura gasta' : 'área danificada'}.</Text>;
   if (!m) return null;
   return (
@@ -40,13 +43,14 @@ export function Tinta({ registro: r }: { registro: Registro }) {
   );
 }
 
-/** A foto com a marcação da IA por cima: na faixa, a tinta com os números; no buraco e na rachadura, a área danificada. */
+/** A foto com a marcação da IA por cima: na faixa, a tinta com os números; nos outros problemas, o contorno. */
 export function FotoMedida({ registro: r }: { registro: Registro }) {
   const [com, setCom] = useState(true);
   const [proporcao, setProporcao] = useState(4 / 3);
   const m = medicaoDe(r);
   if (!temMarcacao(r)) return null;
-  const legenda = m ? [[TEM, 'Tem tinta'], [FALTA, 'Falta tinta'], ...(m.longe ? [[LONGE, 'Longe demais para medir']] : [])] : [[FALTA, ehPintura(r) ? 'Pintura gasta' : 'Área danificada']];
+  const cor = corDe(r);
+  const legenda = cor ? [[cor, CONTORNOS[r.tipo].nome]] : m ? [[TEM, 'Tem tinta'], [FALTA, 'Falta tinta'], ...(m.longe ? [[LONGE, 'Longe demais para medir']] : [])] : [[FALTA, ehPintura(r) ? 'Pintura gasta' : 'Área danificada']];
   return (
     <View style={{ gap: 10 }}>
       {!!r.marca && (
@@ -63,7 +67,7 @@ export function FotoMedida({ registro: r }: { registro: Registro }) {
       <View style={{ width: '100%', aspectRatio: proporcao, borderRadius: 14, overflow: 'hidden', backgroundColor: Cor.ceu }}>
         <Image source={{ uri: r.foto }} accessibilityLabel={`Foto de ${nomeDe(r)}`} style={StyleSheet.absoluteFill}
           onLoad={(e) => setProporcao(e.nativeEvent.source.width / e.nativeEvent.source.height)} />
-        {!!r.marca && com && <Image source={{ uri: r.marca }} style={StyleSheet.absoluteFill} />}
+        {!!r.marca && com && <Image source={{ uri: r.marca }} tintColor={cor} style={StyleSheet.absoluteFill} />}
       </View>
       {!!r.marca && (
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 16, rowGap: 6, opacity: com ? 1 : 0 }}>
@@ -75,7 +79,7 @@ export function FotoMedida({ registro: r }: { registro: Registro }) {
           ))}
         </View>
       )}
-      {!m && <Text style={estilos.hora}>Marcação feita pela IA: pode passar um pouco do estrago ou deixar um pedaço de fora.</Text>}
+      {!m && <Text style={estilos.hora}>Marcação feita pela IA: pode passar um pouco{cor ? '' : ' do estrago'} ou deixar um pedaço de fora.</Text>}
       {m && <View style={{ flexDirection: 'row', gap: 10 }}>
         {([[m.media, 'de tinta, na média'], [m.pior, 'na pior listra']] as const).map(([v, texto]) => (
           <View key={texto} style={{ flex: 1, backgroundColor: Cor.ceu, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 10 }}>

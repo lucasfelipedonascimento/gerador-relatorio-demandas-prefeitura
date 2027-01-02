@@ -37,11 +37,22 @@ export const TIPOS = {
   outro: { nome: 'Outro problema', curto: 'Outro', cor: '#4a5560' },
 };
 
+/** Tipos que a IA contorna em cores: a cor (a mesma de tinta.js), o nome na lista de cores, o que é e a frase da revisão. */
+export const CONTORNOS = {
+  entulho: { cor: '#ff8a1f', nome: 'Entulho', oque: 'Restos de obra jogados na rua', visto: 'Restos de obra no chão' },
+  lixo: { cor: '#ff50d8', nome: 'Lixo', oque: 'Sacos, caixas e restos acumulados', visto: 'Sacos, caixas e restos' },
+  poda: { cor: '#35d0ff', nome: 'Galhos', oque: 'Monte no chão, para coleta de poda', visto: 'Monte no chão para coleta' },
+  pichacao: { cor: '#a98bff', nome: 'Pichação e grafite', oque: 'Escrita ou desenho em muro e parede', visto: 'Escrita ou desenho na parede' },
+  mato: { cor: '#a6f03c', nome: 'Mato alto', oque: 'Mato que cresceu na calçada ou no terreno', visto: 'Mato crescido' },
+};
+/** `naoE`: a pessoa disse que a IA errou e que não é problema. Fica fora do documento. */
+export const NAO_E = { material: 'Material de obra', nada: 'Nenhum' };
+
 /**
  * A IA acha a lombada, mas não sabe se a tinta está gasta: quem responde é a pessoa, na revisão.
  * `pintura`: 'conferir' (ainda sem resposta, fica fora do documento), 'apagada' ou 'boa'.
  */
-export const nomeDe = (o) => (o.pintura === 'conferir' ? 'Lombada' : o.pintura === 'boa' ? 'Lombada com pintura boa' : TIPOS[o.tipo].nome);
+export const nomeDe = (o) => (o.naoE === 'material' ? 'Material de obra' : o.naoE ? 'Não é problema' : o.pintura === 'conferir' ? 'Lombada' : o.pintura === 'boa' ? 'Lombada com pintura boa' : TIPOS[o.tipo].nome);
 
 export const digitos = (v) => (v || '').replace(/\D/g, '');
 export const formatarCep = (c) => digitos(c).slice(0, 8).replace(/^(\d{5})(\d)/, '$1-$2');

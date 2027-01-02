@@ -1,4 +1,7 @@
-/** Zip com as fotos de um dia e o que foi corrigido, para treinar a IA. Não leva endereço nem coordenadas. */
+/** Zip com as fotos de um dia, o que foi corrigido e o tempo de cada leitura, para treinar e acelerar a IA.
+ *  Não leva endereço nem coordenadas. */
+import { resumir } from '/js/leituras.js';
+
 const TABELA = Array.from({ length: 256 }, (_, n) => {
   for (let i = 0; i < 8; i++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1;
   return n >>> 0;
@@ -35,16 +38,18 @@ export function zip(arquivos) {
   return new Blob([...corpo, ...indice, fim], { type: 'application/zip' });
 }
 
-export async function exportarZip(ocorrencias) {
+export async function exportarZip(ocorrencias, leituras = []) {
   const arquivos = [], dados = [];
   for (const o of ocorrencias.flatMap((x) => [x, ...(x.mais || [])])) {
     const foto = `fotos/${o.id}.jpg`;
     arquivos.push({ nome: foto, dados: new Uint8Array(await o.foto.arrayBuffer()) });
     dados.push({
       foto, quando: o.t, origem: o.origem, tipoIA: o.tipoIA ?? null, tipo: o.tipo,
-      confianca: o.conf, caixa: o.caixa ?? null, outras: o.outras ?? [], tinta: o.tinta ? [o.tinta.media, o.tinta.pior, o.tinta.gasta ?? 0, o.tinta.faltam ?? 0] : null, incluir: o.incluir, obs: o.obs, contorno: false, junto: o.junto || '', pintura: o.pintura || '',
+      confianca: o.conf, caixa: o.caixa ?? null, outras: o.outras ?? [], tinta: o.tinta ? [o.tinta.media, o.tinta.pior, o.tinta.gasta ?? 0, o.tinta.faltam ?? 0] : null, incluir: o.incluir, obs: o.obs, contorno: false, junto: o.junto || '', pintura: o.pintura || '', naoE: o.naoE || '',
     });
   }
   arquivos.push({ nome: 'dados.json', dados: new TextEncoder().encode(JSON.stringify(dados, null, 1)) });
+  const aparelho = { app: 'site', navegador: navigator.userAgent, nucleos: navigator.hardwareConcurrency ?? null };
+  arquivos.push({ nome: 'leituras.json', dados: new TextEncoder().encode(JSON.stringify({ aparelho, resumo: resumir(leituras), leituras }, null, 1)) });
   return zip(arquivos);
 }

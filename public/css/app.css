@@ -191,6 +191,21 @@ dialog h2{font:700 24px/1.2 var(--semi)}
 .ampliada img{display:block;width:100%;border-radius:14px}
 .camadas{position:relative}
 .camadas img+img{position:absolute;inset:0;height:100%}
+/* contorno de entulho, lixo, galhos, pichação e mato: o desenho da IA serve de molde e a cor vem do tipo */
+.forma{position:absolute;inset:0;pointer-events:none;background:var(--cor);-webkit-mask:var(--forma) center/cover no-repeat;mask:var(--forma) center/cover no-repeat}
+.marcas img{position:absolute;max-width:none;pointer-events:none}
+.ocorrencia .quadro{position:relative;flex-shrink:0;border-radius:12px;overflow:hidden}
+.acoes{display:flex;flex-wrap:wrap;gap:0 16px}
+.ocorrencia .cor{display:inline-block;width:14px;height:14px;border-radius:4px;margin-right:8px;box-shadow:inset 0 0 0 1px rgba(12,26,58,.25)}
+.painel .ligacao{align-self:flex-start;margin:-10px 0 -8px -8px}
+.ampliada h3,.cores h3{font-size:17px;font-weight:600}
+.cores{display:flex;flex-direction:column;gap:12px}
+.cores ul{list-style:none;margin:0;padding:0}
+.cores ul:not(.nao) li{display:flex;gap:14px;align-items:center;padding:10px 0;border-bottom:1px solid var(--linha)}
+.cores ul:not(.nao) li:last-child{border:0}
+.cores li i{width:28px;height:28px;border-radius:7px;flex-shrink:0}
+.nao li{display:flex;gap:12px;align-items:center;min-height:36px}
+.nao svg{color:var(--suave);flex-shrink:0}
 .legenda{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:14px}
 .legenda span{display:flex;align-items:center;gap:6px}
 .legenda i{width:14px;height:14px;border-radius:4px}

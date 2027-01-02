@@ -93,7 +93,12 @@ private const val GASTA_CERTA = 0.9f
 fun daParaMedir(largura: Float, altura: Float) = largura >= LARGURA_MINIMA && altura >= ALTURA_MINIMA
 
 // nada, falta tinta, tem tinta, contorno, longe demais
-private val CORES = intArrayOf(0, 0xA5C0179B.toInt(), 0xA55FCF6A.toInt(), 0xFF005AFF.toInt(), 0x96E1E5EE.toInt())
+private val CORES = intArrayOf(
+    0, 0xA5C0179B.toInt(), 0xA55FCF6A.toInt(), 0xFF005AFF.toInt(), 0x96E1E5EE.toInt(),
+    // por dentro e na borda: entulho, lixo, galhos, pichação e mato (Descarte.kt; as mesmas cores em CONTORNOS, dados.ts)
+    0x38FF8A1F, 0xFFFF8A1F.toInt(), 0x38FF50D8, 0xFFFF50D8.toInt(), 0x3835D0FF, 0xFF35D0FF.toInt(),
+    0x38A98BFF, 0xFFA98BFF.toInt(), 0x38A6F03C, 0xFFA6F03C.toInt(),
+)
 
 /** O mapa em cores (ARGB), para desenhar por cima da foto. */
 fun pintar(mapa: IntArray) = IntArray(mapa.size) { CORES[mapa[it]] }

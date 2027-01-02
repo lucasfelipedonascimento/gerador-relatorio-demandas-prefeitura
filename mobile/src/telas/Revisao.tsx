@@ -4,11 +4,11 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import Mapeamento, { type Registro } from '../../modules/mapeamento';
 import { BorrarArea } from '../BorrarArea';
-import { FotoMedida, Tinta, temMarcacao } from '../FotoMedida';
+import { FotoMedida, Tinta, corDe, temMarcacao } from '../FotoMedida';
 import { Mapa } from '../Mapa';
-import { IDS, ORGAOS, orgaoDe, rodoviaEm, sugerido, type Orgao } from '../orgaos';
-import { TIPOS, data, plural, acentuar, digitos, formatarCep, resolver, textoGravidade, vaiNoDocumento, juntar, separar as desjuntar, tudo, escolherLado, nomeDe, type Grupo } from '../dados';
-import { Botao, Caixa, Campo, Cor, Folha, Opcoes, Selo, Voltar, avisar, estilos } from '../ui';
+import { IDS, ORGAOS, indicado, notaDaVia, orgaoDe, viaEmDuvida, type Orgao } from '../orgaos';
+import { NAO_E, TIPOS, data, plural, acentuar, digitos, formatarCep, resolver, textoGravidade, vaiNoDocumento, juntar, separar as desjuntar, tudo, escolherLado, nomeDe, opcoesDe, type Grupo } from '../dados';
+import { Botao, Caixa, Campo, Cor, Folha, FolhaDeCores, LinkDeCores, Opcoes, Selo, Voltar, avisar, estilos } from '../ui';
 
 /** Confere as fotos de um dia em um bairro antes de gerar o documento. */
 export function Revisao({ grupo, registros, rodando, mudou, voltar, gerar }: {
@@ -22,6 +22,7 @@ export function Revisao({ grupo, registros, rodando, mudou, voltar, gerar }: {
   const { bottom } = useSafeAreaInsets();
   const [corrigindo, setCorrigindo] = useState<Registro | null>(null);
   const [ampliada, setAmpliada] = useState<Registro | null>(null);
+  const [cores, setCores] = useState(false);
   const [borrando, setBorrando] = useState<Registro | null>(null);
   // ids escolhidos para virar um problema só, na ordem do toque; null fora desse modo
   const [juntando, setJuntando] = useState<string[] | null>(null);
@@ -116,6 +117,8 @@ export function Revisao({ grupo, registros, rodando, mudou, voltar, gerar }: {
             </View>
           )}
 
+          {itens.some(corDe) && <LinkDeCores aoTocar={() => setCores(true)} />}
+
           {visiveis.map(([r, i], k) => (
             <Fragment key={r.id}>
             {separar && (k === 0 || parte(r) !== parte(visiveis[k - 1][0])) && <Text style={estilos.subtitulo}>{secao(parte(r))}</Text>}
@@ -123,9 +126,13 @@ export function Revisao({ grupo, registros, rodando, mudou, voltar, gerar }: {
               <Pressable accessibilityLabel={juntando ? 'Escolher esta foto' : 'Ampliar foto'}
                 onPress={() => (juntando ? escolher(r.id) : setAmpliada(r))}>
                 <Image source={{ uri: r.foto }} style={{ width: 84, height: 84, borderRadius: 12, backgroundColor: Cor.ceu }} />
+                {!!corDe(r) && <Image source={{ uri: r.marca! }} tintColor={corDe(r)} style={{ position: 'absolute', width: 84, height: 84, borderRadius: 12 }} />}
               </Pressable>
               <View style={estilos.duas}>
-                <Text style={[estilos.forte, { fontSize: 17 }]}>{i + 1}. {nomeDe(r)}</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  {!!corDe(r) && <View style={{ width: 14, height: 14, borderRadius: 4, backgroundColor: corDe(r) }} />}
+                  <Text style={[estilos.forte, { fontSize: 17, flexShrink: 1 }]}>{i + 1}. {nomeDe(r)}</Text>
+                </View>
                 <Text style={estilos.suave}>
                   {r.rua ? `${r.rua}${r.numero ? `, próximo ao nº ${r.numero}` : ''}` : 'Sem endereço: toque em Corrigir'}
                 </Text>
@@ -141,7 +148,11 @@ export function Revisao({ grupo, registros, rodando, mudou, voltar, gerar }: {
                   if (n) avisar(`${bairro} também em ${plural(n, 'outro problema', 'outros problemas')} deste trecho da rua.`);
                   await mudou();
                 }} />}
-                <Selo orgao={orgaoDe(r)} />
+                {viaEmDuvida(r) && !juntando ? <Via registro={r} responder={async (orgao) => {
+                  if (!livre()) return;
+                  await Mapeamento.atualizarRegistro(r.id, { orgao });
+                  await mudou();
+                }} /> : <Selo orgao={orgaoDe(r)} />}
                 {!!textoGravidade(r) && <Text style={estilos.erro}>{textoGravidade(r)}</Text>}
                 {r.resolvido ? <Text style={estilos.hora}>Resolvido em {data(r.resolvido)}. Fica fora do documento.</Text>
                   : !!r.antes && <Text style={estilos.hora}>Já mapeado em {data(r.antes)}.</Text>}
@@ -162,6 +173,11 @@ export function Revisao({ grupo, registros, rodando, mudou, voltar, gerar }: {
                   </>
                 )}
                 {!juntando && <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 20 }}>
+                  {opcoesDe(r).length > 0 && (
+                    <Pressable accessibilityRole="button" onPress={() => setAmpliada(r)} style={{ minHeight: 40, justifyContent: 'center' }}>
+                      <Text style={[estilos.forte, { color: Cor.azul }]}>Ver foto</Text>
+                    </Pressable>
+                  )}
                   <Pressable accessibilityRole="button" onPress={() => livre() && setCorrigindo(r)} style={{ minHeight: 40, justifyContent: 'center' }}>
                     <Text style={[estilos.forte, { color: Cor.azul }]}>Corrigir</Text>
                   </Pressable>
@@ -196,6 +212,7 @@ export function Revisao({ grupo, registros, rodando, mudou, voltar, gerar }: {
                   await Mapeamento.atualizarRegistro(r.id, {
                     incluir: v,
                     ...(v && r.pintura === 'boa' ? { pintura: 'apagada' } : {}), // marcou de novo: está apagada, sim
+                    ...(v && r.naoE ? { naoE: '' } : {}), // marcou de novo: é problema, sim
                   });
                   await mudou();
                 }}
@@ -221,6 +238,7 @@ export function Revisao({ grupo, registros, rodando, mudou, voltar, gerar }: {
         </View>
       )}
 
+      <FolhaDeCores aberta={cores} fechar={() => setCores(false)} />
       <Folha aberta={!!corrigindo} fechar={() => setCorrigindo(null)}>
         {corrigindo && <Correcao registro={corrigindo} registros={registros} mudou={mudou} fechar={() => setCorrigindo(null)} />}
       </Folha>
@@ -235,17 +253,46 @@ export function Revisao({ grupo, registros, rodando, mudou, voltar, gerar }: {
         />
       )}
       <Folha aberta={!!ampliada} fechar={() => setAmpliada(null)}>
+        {ampliada && (temMarcacao(ampliada) || opcoesDe(ampliada).length > 0) && <Text style={estilos.subtitulo}>{nomeDe(ampliada)}</Text>}
         {ampliada && (temMarcacao(ampliada)
-          ? <><Text style={estilos.subtitulo}>{nomeDe(ampliada)}</Text><FotoMedida registro={ampliada} /></>
+          ? <FotoMedida registro={ampliada} />
           : <Image source={{ uri: ampliada.foto }} style={{ width: '100%', height: 460 }} resizeMode="contain" />)}
         <Botao rotulo="Borrar área" variante="texto" aoTocar={() => {
           if (!livre()) return;
           setBorrando(ampliada);
           setAmpliada(null);
         }} />
-        <Botao rotulo="Fechar" variante="claro" aoTocar={() => setAmpliada(null)} />
+        {ampliada && <Escolha key={ampliada.id} registro={ampliada} fechar={() => setAmpliada(null)} salvar={async (valor) => {
+          if (!livre()) return;
+          await Mapeamento.atualizarRegistro(ampliada.id, NAO_E[valor] ? { naoE: valor, incluir: false } : { tipo: valor, naoE: '', incluir: true });
+          setAmpliada(null);
+          await mudou();
+        }} />}
       </Folha>
     </View>
+  );
+}
+
+/** A IA errou? A pessoa troca o tipo do problema, ou diz que não é nenhum, sem passar por Corrigir. */
+function Escolha({ registro: r, fechar, salvar }: { registro: Registro; fechar: () => void; salvar: (valor: string) => Promise<void> }) {
+  const atual = r.naoE || r.tipo;
+  const [escolha, setEscolha] = useState(atual);
+  const opcoes = opcoesDe(r);
+  const mudou = escolha !== atual;
+  const vai = mudou ? !NAO_E[escolha] && !r.resolvido : vaiNoDocumento(r);
+  return (
+    <>
+      {opcoes.length > 0 && (
+        <>
+          <Text style={estilos.forte}>A IA errou? Escolha o certo</Text>
+          <Opcoes opcoes={opcoes} valor={escolha} aoEscolher={setEscolha} />
+          <Text style={estilos.hora}>
+            Esta foto {vai ? '' : 'não '}vai para o documento.{escolha === 'material' ? ' Areia, brita e tijolo de obra não são descarte.' : ''}
+          </Text>
+        </>
+      )}
+      <Botao rotulo={mudou ? 'Salvar' : 'Fechar'} variante={mudou ? 'azul' : 'claro'} aoTocar={() => (mudou ? salvar(escolha) : fechar())} />
+    </>
   );
 }
 
@@ -259,6 +306,24 @@ function Divisa({ registro: r, escolher }: { registro: Registro; escolher: (bair
           <Pressable key={bairro} accessibilityRole="button" accessibilityLabel={`O bairro é ${bairro}`} onPress={() => escolher(bairro)}
             style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 12, borderWidth: 2, borderColor: Cor.azul, backgroundColor: Cor.branco }}>
             <Text style={[estilos.forte, { fontSize: 14, color: Cor.azul }]}>{bairro}</Text>
+          </Pressable>
+        ))}
+      </View>
+    </View>
+  );
+}
+
+/** O ponto fica junto de uma rodovia e a direção não deu certeza da via: a pessoa escolhe. */
+function Via({ registro: r, responder }: { registro: Registro; responder: (orgao: Orgao) => void }) {
+  const { orgao, rodovia } = indicado(r);
+  return (
+    <View style={{ backgroundColor: Cor.ceu, borderRadius: 12, padding: 10, gap: 8 }}>
+      <Text style={estilos.normal}>O GPS não deu certeza da via. Onde está o problema?</Text>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+        {([['mun', r.rua || 'Rua da cidade'], [orgao, rodovia?.r]] as const).map(([id, texto]) => (
+          <Pressable key={id} accessibilityRole="button" onPress={() => responder(id)}
+            style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 12, borderWidth: 2, borderColor: Cor.azul, backgroundColor: Cor.branco }}>
+            <Text style={[estilos.forte, { fontSize: 14, color: Cor.azul }]}>{texto}</Text>
           </Pressable>
         ))}
       </View>
@@ -298,14 +363,16 @@ function Correcao({ registro, registros, mudou, fechar }: {
   const [bairro, setBairro] = useState(registro.bairro);
   const [obs, setObs] = useState(registro.obs);
   const [orgao, setOrgao] = useState(orgaoDe(registro));
-  const indicado = sugerido(registro);
-  const rodovia = rodoviaEm(registro.lat, registro.lon);
+  const gps = indicado(registro);
+  const nota = notaDaVia(gps);
 
   async function salvar() {
+    const agora = indicado({ ...registro, rua: rua.trim() });
     await Mapeamento.atualizarRegistro(registro.id, {
       tipo,
       // não era lombada: a pergunta sobre a pintura perde o sentido
       ...(tipo !== registro.tipo && registro.pintura ? { pintura: '', incluir: registro.incluir || registro.pintura !== 'apagada' } : {}),
+      ...(tipo !== registro.tipo && registro.naoE ? { naoE: '', incluir: true } : {}),
       rua: rua.trim(),
       numero: Number(digitos(numero)) || 0,
       cep: digitos(cep),
@@ -313,8 +380,8 @@ function Correcao({ registro, registros, mudou, fechar }: {
       obs: obs.trim(),
       urgente,
       escola,
-      // só guarda a escolha quando ela contraria o GPS
-      orgao: orgao === indicado ? '' : orgao,
+      // só guarda a escolha quando ela contraria o GPS; na dúvida, quem não mexeu no destino ainda vê a pergunta
+      orgao: orgao === agora.orgao && !(agora.duvida && registro.orgao) ? '' : orgao,
       outroBairro: '', // quem salvou a correção já conferiu o bairro
     });
     fechar();
@@ -362,14 +429,14 @@ function Correcao({ registro, registros, mudou, fechar }: {
             <Text style={estilos.forte}>{ORGAOS[id].curto}</Text>
             <Text style={estilos.hora}>{ORGAOS[id].detalhe}</Text>
           </View>
-          {!!rodovia && id === indicado && (
+          {!!gps.rodovia && !gps.duvida && id === gps.orgao && (
             <Text style={[estilos.forte, { fontSize: 12, color: Cor.branco, backgroundColor: Cor.tinta, borderRadius: 6, overflow: 'hidden', paddingHorizontal: 7, paddingVertical: 1 }]}>Sugerido</Text>
           )}
         </Pressable>
       ))}
-      {!!rodovia && (
+      {!!nota && (
         <Text style={[estilos.normal, { backgroundColor: Cor.ceu, padding: 12, borderRadius: 14 }]}>
-          O GPS indica que o ponto está na {rodovia.r}. Perto de marginal ou viaduto, confira antes de enviar.
+          {nota}
         </Text>
       )}
       {([['É urgente', urgente, setUrgente], ['Perto de escola ou hospital', escola, setEscola]] as const).map(([rotulo, valor, mudar]) => (

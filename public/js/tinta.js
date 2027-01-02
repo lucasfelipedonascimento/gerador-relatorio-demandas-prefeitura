@@ -431,7 +431,10 @@ export function medirTinta(rgb, area) {
   };
 }
 
-const CORES = [[0, 0, 0, 0], [192, 23, 155, 165], [95, 207, 106, 165], [0, 90, 255, 255], [225, 229, 238, 150]]; // nada, falta tinta, tem tinta, contorno, longe demais
+const CORES = [[0, 0, 0, 0], [192, 23, 155, 165], [95, 207, 106, 165], [0, 90, 255, 255], [225, 229, 238, 150],
+  // por dentro e na borda: entulho, lixo, galhos, pichação e mato (descarte.js; as mesmas cores em CONTORNOS, util.js)
+  [255, 138, 31, 56], [255, 138, 31, 255], [255, 80, 216, 56], [255, 80, 216, 255], [53, 208, 255, 56], [53, 208, 255, 255],
+  [169, 139, 255, 56], [169, 139, 255, 255], [166, 240, 60, 56], [166, 240, 60, 255]]; // antes delas: nada, falta tinta, tem tinta, contorno, longe demais
 /** O mapa da medição em RGBA, para desenhar por cima da foto. */
 export function pintar(mapa) {
   const px = new Uint8ClampedArray(4 * mapa.length);

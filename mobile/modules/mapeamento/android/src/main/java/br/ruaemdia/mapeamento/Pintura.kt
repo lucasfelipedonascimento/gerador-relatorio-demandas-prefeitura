@@ -18,15 +18,17 @@ import kotlin.math.sin
  * O mesmo cálculo está em public/js/pintura.js: mudou aqui, mude lá.
  */
 const val G = 256
+private const val SINAL_FAIXA = -3f
+private const val PONTOS_FAIXA = 60
 private const val GG = G * G
 // linha: área mínima e a partir de quanto a saída "gasta" vale. A quantidade de tinta não serve: a linha gasta de verdade sai quase cheia
 private const val LINHA_AREA = 150
 private const val LINHA_GASTA = 0.7
 // ciclofaixa: tinta que resta (a da saída 6, corrigida pelo desgaste simulado) abaixo da qual está apagada
-private const val CICLO_AREA = 400
+private const val CICLO_AREA = 400.0
 private const val CICLO_TINTA = 0.35
 private val LOMBADA_CORTE = ln(0.08 / 0.92)
-private const val LOMBADA_AREA = 160
+private const val LOMBADA_AREA = 160.0
 private const val QUASE = 0.64 // nota dos três: nunca basta uma foto só, espera a segunda
 
 /** Maior ([alvo] 1) ou menor (0) valor da vizinhança de um mapa de zeros e uns. */
@@ -74,7 +76,7 @@ class Piso(p: FloatArray, private val w: Int, private val h: Int) {
 class Pintado(val tipo: String, val conf: Float, val caixas: List<DoubleArray>, val mapa: IntArray? = null, val detalhe: String = "")
 
 /** Pedaços ligados (oito vizinhos) onde [serve]. */
-private fun pedacos(minimo: Int, serve: (Int) -> Boolean): List<IntArray> {
+fun pedacos(minimo: Double, serve: (Int) -> Boolean): List<IntArray> {
     val visto = BooleanArray(GG)
     val l = IntArray(GG)
     val s = ArrayList<IntArray>()
@@ -138,7 +140,7 @@ private class Linha(val l: IntArray, val continua: Boolean)
 
 /** Junta os traços da mesma linha. */
 private fun juntarTracos(p: FloatArray): List<Linha> {
-    val t = pedacos(14) { p[it] > 0 }.map { Traco(it) }.sortedByDescending { it.tam }
+    val t = pedacos(14.0) { p[it] > 0 }.map { Traco(it) }.sortedByDescending { it.tam }
     val dono = IntArray(t.size) { it }
     for (j in t.indices) for (k in 0 until j) {
         val y = t[j]
@@ -161,18 +163,18 @@ private fun juntarTracos(p: FloatArray): List<Linha> {
 private fun sigma(x: Float) = 1 / (1 + exp(-x.toDouble()))
 private fun mediaEm(p: FloatArray, canal: Int, l: IntArray) = l.sumOf { sigma(p[canal * GG + it]) } / l.size
 
-private fun caixaDe(l: IntArray): DoubleArray {
+fun caixaDe(l: IntArray): DoubleArray {
     val x = l.minOf { it % G }
     val y = l.minOf { it / G }
     return intArrayOf(x, y, l.maxOf { it % G } + 1 - x, l.maxOf { it / G } + 1 - y).map { it / G.toDouble() }.toDoubleArray()
 }
 
-/** O desenho para a revisão: 1 a pintura gasta, 3 o contorno. */
-private fun mapaDe(lista: List<IntArray>): IntArray {
+/** O desenho para a revisão: [dentro] a pintura gasta ou a mancha, [borda] o contorno, nas cores de [pintar]. */
+fun mapaDe(lista: List<IntArray>, dentro: Int = 1, borda: Int = 3): IntArray {
     val m = IntArray(GG)
     for (l in lista) for (i in l) m[i] = 1
     val c = vizinhos(m, 1, 1)
-    return IntArray(GG) { if (m[it] == 0 && c[it] != 0) 3 else m[it] }
+    return IntArray(GG) { if (m[it] != 0) dentro else if (c[it] != 0) borda else 0 }
 }
 
 /**
@@ -208,6 +210,16 @@ fun lerPinturas(p: FloatArray): List<Pintado> {
     val lombadas = pedacos(LOMBADA_AREA) { junta[it] }.map { l -> l to min(QUASE, l.maxOf { sigma(p[3 * GG + it]) }) }.sortedByDescending { it.second }
     if (lombadas.isNotEmpty()) s.add(Pintado("lombada", lombadas[0].second.toFloat(), lombadas.map { caixaDe(it.first) }))
     return s
+}
+
+/**
+ * Há qualquer sinal de faixa de pedestre? Sem isso o detector de faixa, que é pesado, nem roda. O corte é baixo de
+ * propósito: em 379 fotos com faixa achada pelo detector, deixou passar 376.
+ */
+fun podeTerFaixa(p: FloatArray): Boolean {
+    var n = 0
+    for (i in 13 * GG until 14 * GG) if (p[i] > SINAL_FAIXA && ++n >= PONTOS_FAIXA) return true
+    return false
 }
 
 /** Quanto da caixa (x, y, largura, altura em fração do quadrado) o modelo de pintura também vê como faixa de pedestre. */

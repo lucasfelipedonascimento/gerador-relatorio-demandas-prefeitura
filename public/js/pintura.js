@@ -5,6 +5,7 @@
  * O mesmo cálculo está em Pintura.kt, no app Android: mudou aqui, mude lá.
  */
 export const G = 256;
+const SINAL_FAIXA = -3, PONTOS_FAIXA = 60;
 const GG = G * G;
 
 /** Maior (1) ou menor (0) valor da vizinhança de um mapa de zeros e uns. */
@@ -45,7 +46,7 @@ const LOMBADA_CORTE = Math.log(0.08 / 0.92), LOMBADA_AREA = 160;
 const QUASE = 0.64; // nota dos três: nunca basta uma foto só, espera a segunda
 
 /** Pedaços ligados (oito vizinhos) onde serve(i): [[índices]]. */
-function pedacos(serve, minimo) {
+export function pedacos(serve, minimo) {
   const visto = new Uint8Array(GG), s = [];
   for (let i = 0; i < GG; i++) {
     if (visto[i] || !serve(i)) continue;
@@ -92,17 +93,17 @@ function juntarTracos(p) {
 
 const mediaEm = (p, canal, l) => l.reduce((a, i) => a + sigma(p[canal * GG + i]), 0) / l.length;
 /** [x, y, largura, altura] em fração do quadrado. */
-function caixaDe(l) {
+export function caixaDe(l) {
   let x0 = G, y0 = G, x1 = 0, y1 = 0;
   for (const i of l) { const x = i % G, y = Math.floor(i / G); x0 = Math.min(x0, x); x1 = Math.max(x1, x + 1); y0 = Math.min(y0, y); y1 = Math.max(y1, y + 1); }
   return [x0 / G, y0 / G, (x1 - x0) / G, (y1 - y0) / G];
 }
-/** O desenho para a revisão: 1 a pintura gasta, 3 o contorno. */
-function mapaDe(lista) {
+/** O desenho para a revisão: por dentro, 1 é a pintura gasta; na borda, 3 é o contorno. Os números são as cores de tinta.js. */
+export function mapaDe(lista, dentro = 1, borda = 3) {
   const m = new Uint8Array(GG);
   for (const l of lista) for (const i of l) m[i] = 1;
   const c = vizinhos(m, 1, 1);
-  for (let i = 0; i < GG; i++) if (c[i] && !m[i]) m[i] = 3;
+  for (let i = 0; i < GG; i++) m[i] = m[i] ? dentro : c[i] ? borda : 0;
   return m;
 }
 
@@ -132,6 +133,16 @@ export function lerPinturas(p) {
   }
   por('lombada', pedacos((i) => junta[i], LOMBADA_AREA).map((l) => ({ l, conf: Math.min(QUASE, Math.max(...l.map((i) => sigma(p[3 * GG + i])))) })), () => ({}));
   return s;
+}
+
+/**
+ * Há qualquer sinal de faixa de pedestre? Sem isso o detector de faixa, que é pesado, nem roda. O corte é baixo de
+ * propósito: em 379 fotos com faixa achada pelo detector, deixou passar 376.
+ */
+export function podeTerFaixa(p) {
+  let n = 0;
+  for (let i = 13 * GG; i < 14 * GG; i++) if (p[i] > SINAL_FAIXA && ++n >= PONTOS_FAIXA) return true;
+  return false;
 }
 
 /** Quanto da caixa [x, y, largura, altura], em fração do quadrado, o modelo de pintura também vê como faixa de pedestre. */

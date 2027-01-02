@@ -1,3 +1,4 @@
+import { CONTORNOS } from './dados';
 import { ORGAOS } from './orgaos';
 import type { ReactNode } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, ToastAndroid, View, type TextInputProps } from 'react-native';
@@ -42,6 +43,7 @@ const ICONES = {
   mudo: ['M4 10v4h3l4 3V7l-4 3zM15 10l5 5M20 10l-5 5'],
   olho: ['M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z'],
   mais: ['M12 5v14M5 12h14'],
+  nao: ['m6 18 12-12'],
 };
 export type NomeIcone = keyof typeof ICONES;
 
@@ -57,6 +59,7 @@ export function Icone({ nome, tamanho = 24, cor = Cor.tinta, traco = 2.2 }: {
         {ICONES[nome].map((d) => <Path key={d} d={d} />)}
         {nome === 'camera' && <Circle cx={12} cy={13} r={3.4} />}
         {nome === 'pino' && <Circle cx={12} cy={9.5} r={2.5} />}
+        {nome === 'nao' && <Circle cx={12} cy={12} r={9} />}
         {nome === 'olho' && <Circle cx={12} cy={12} r={2.8} />}
         {nome === 'suporte' && <Rect x={8} y={2.5} width={8} height={14} rx={1.8} />}
       </G>
@@ -182,6 +185,45 @@ export function Folha({ aberta, fechar, children }: { aberta: boolean; fechar: (
         </ScrollView>
       </View>
     </Modal>
+  );
+}
+
+/** Abre a lista de cores. */
+export function LinkDeCores({ aoTocar }: { aoTocar: () => void }) {
+  return (
+    <Pressable accessibilityRole="button" onPress={aoTocar} style={{ minHeight: 40, justifyContent: 'center', alignSelf: 'flex-start' }}>
+      <Text style={[estilos.forte, { color: Cor.azul }]}>O que cada cor significa</Text>
+    </Pressable>
+  );
+}
+
+/** O que cada cor do contorno significa, por cima da tela aberta. */
+export function FolhaDeCores({ aberta, fechar }: { aberta: boolean; fechar: () => void }) {
+  const cores = Object.values(CONTORNOS);
+  return (
+    <Folha aberta={aberta} fechar={fechar}>
+      <Text style={estilos.subtitulo}>O que cada cor significa</Text>
+      <View>
+        {cores.map((c, i) => (
+          <View key={c.nome} style={[estilos.linha, { paddingVertical: 10, borderBottomWidth: i < cores.length - 1 ? 1 : 0, borderColor: Cor.linha }]}>
+            <View style={{ width: 28, height: 28, borderRadius: 7, backgroundColor: c.cor }} />
+            <View style={estilos.duas}>
+              <Text style={estilos.forte}>{c.nome}</Text>
+              <Text style={estilos.suave}>{c.oque}</Text>
+            </View>
+          </View>
+        ))}
+      </View>
+      <Text style={estilos.forte}>O que a IA não deve marcar</Text>
+      {['Areia, brita e tijolo de obra', 'Galho na árvore e jardim cuidado', 'Desenho de placa e letreiro de loja', 'Tatuagem em pessoas'].map((t) => (
+        <View key={t} style={estilos.linha}>
+          <Icone nome="nao" tamanho={22} cor={Cor.suave} traco={2} />
+          <Text style={[estilos.normal, { flex: 1 }]}>{t}</Text>
+        </View>
+      ))}
+      <Text style={estilos.suave}>Se ela marcar por engano, corrija na revisão.</Text>
+      <Botao rotulo="Fechar" aoTocar={fechar} />
+    </Folha>
   );
 }
 

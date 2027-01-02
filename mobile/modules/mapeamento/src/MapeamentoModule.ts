@@ -15,7 +15,7 @@ export type Estado = {
   bairro: string | null;
   cep: string | null;
   /** Um por tipo de problema à vista; sem caixas quando a IA só classifica a cena. */
-  destaques: { tipo: string; proporcao: number; caixas: [number, number, number, number][] }[];
+  destaques: { tipo: string; proporcao: number; caixas: [number, number, number, number][]; marca: string | null }[]; // marca: o contorno colorido
 };
 
 export type Registro = {
@@ -25,6 +25,8 @@ export type Registro = {
   quando: number;
   lat: number | null;
   lon: number | null;
+  /** Para onde a pessoa ia, em graus a partir do norte; null = parada, sem certeza ou ponto arrastado no mapa. */
+  rumo: number | null;
   rua: string;
   numero: number;
   bairro: string;
@@ -45,7 +47,7 @@ export type Registro = {
    * faltam: listras que sumiram inteiras; longe: há listra distante demais para medir.
    */
   tinta: { media: number; pior: number; faixas: number; faltam: number; longe: boolean } | null;
-  /** O desenho dessa medição ou, no buraco e na rachadura, do contorno: transparente, para pôr por cima da foto. */
+  /** O desenho dessa medição ou do contorno do problema: transparente, para pôr por cima da foto. */
   marca: string | null;
   /** Data do primeiro registro do mesmo problema em um dia anterior; calculada na tela. */
   antes?: number;
@@ -60,11 +62,18 @@ export type Registro = {
   orgao: string;
   /** Lombada achada pela IA: 'conferir' até a pessoa dizer se a pintura está 'apagada' ou 'boa'. */
   pintura: string;
+  /** A pessoa disse que a IA errou e que não é problema: 'material' (de obra) ou 'nada'. */
+  naoE: string;
+  /** O que a IA disse, antes de qualquer correção. */
+  tipoIA: string | null;
   /** As outras fotos do problema; montada na tela. */
   mais?: Registro[];
 };
 
-export type Correcao = Partial<Pick<Registro, 'tipo' | 'obs' | 'incluir' | 'urgente' | 'escola' | 'resolvido' | 'junto' | 'orgao' | 'pintura' | 'lat' | 'lon' | 'rua' | 'numero' | 'bairro' | 'cep' | 'outroBairro'>>;
+/** Tempos em milissegundos; `noventaMs`: 9 em cada 10 leituras levam até isso. */
+export type ResumoLeituras = { leituras: number; mediaMs: number; noventaMs: number; metrosEntreLeituras: number | null };
+
+export type Correcao = Partial<Pick<Registro, 'tipo' | 'obs' | 'incluir' | 'urgente' | 'escola' | 'resolvido' | 'junto' | 'orgao' | 'pintura' | 'naoE' | 'lat' | 'lon' | 'rua' | 'numero' | 'bairro' | 'cep' | 'outroBairro'>>;
 
 declare class MapeamentoModule extends NativeModule {
   podeSobrepor(): boolean;
@@ -83,6 +92,8 @@ declare class MapeamentoModule extends NativeModule {
   percurso(dia: string): Promise<[number, number][][]>;
   /** Zip com as fotos do dia e as correções; devolve o endereço do arquivo. */
   exportar(dia: string): Promise<string>;
+  /** O tempo das leituras da IA no dia; nulo se não houve mapeamento. */
+  leituras(dia: string): Promise<ResumoLeituras | null>;
   enderecoEm(lat: number, lon: number): Promise<{ rua: string; numero: number; bairro: string; cep: string; outroBairro: string } | null>;
 }
 

@@ -1,6 +1,6 @@
 /** Mapeando: a câmera olha a rua, a IA procura problemas e o GPS dá o endereço. */
-import { TIPOS, canvasParaBlob, el, metros, plural, textoEndereco } from '/js/util.js';
-import { avisar, botao, folha, icone, ir, voltar } from '/js/ui.js';
+import { CONTORNOS, TIPOS, canvasParaBlob, el, metros, plural, textoEndereco } from '/js/util.js';
+import { avisar, botao, folha, folhaDeCores, icone, ir, voltar } from '/js/ui.js';
 import { apagarSessao, listarTodasOcorrencias, salvarOcorrencia, salvarSessao } from '/js/banco.js';
 import { acentuar, buscarEndereco } from '/js/enderecos.js';
 import { criarGps } from '/js/posicao.js';
@@ -12,19 +12,31 @@ const INTERVALO = 350; // ms entre o começo de uma análise e o da outra
 const PARADO = 2; // m/s: abaixo disso dá para olhar mais coisas em cada foto
 const ENTRE_FAIXAS = 3000; // ms: folga entre as contas da faixa de um lado ao outro, quando a medição comum não viu desgaste
 const CONF_DIRETA = 0.65; // acima disso basta um quadro; abaixo, 2 dos últimos 3
+const CONF_SUJEIRA = 0.8, SUJEIRA = ['entulho', 'lixo']; // olhados em toda foto: dá tempo de ver duas vezes, e a foto tremida engana uma
 const RAIO_REPETIDO = 20; // m: o mesmo tipo de problema nesse raio é o mesmo problema
 // visto sem interrupção enquanto o carro anda também é o mesmo problema
 const FOLGA_CONTINUA = 5000; // ms sem ver até considerar que passou
 const RAIO_CONTINUO = 60; // m
 const PRECISAO_MAX = 60; // m: GPS pior que isso não registra sozinho
 const IDADE_MAX = 60000; // ms: posição velha demais não vale
+const MESMA_CENA = 0.65; // semelhança entre a foto analisada e o que a câmera mostra agora; fotos diferentes ficam abaixo disso
 const PASSO_PERCURSO = 8; // m entre pontos do caminho
 const MARCAVEIS = ['buraco', 'rachadura', 'lixo', 'entulho', 'mato', 'bueiro', 'iluminacao', 'faixa', 'linha', 'ciclofaixa', 'lombada', 'semaforo', 'sinalizacao', 'pichacao', 'placa', 'calcamento', 'calcada', 'poda', 'alagamento', 'esgoto'];
 
 const espera = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
+/** A imagem em 24 x 24 tons de cinza, com média zero, para comparar cenas. */
+function miniatura(fonte) {
+  const c = document.createElement('canvas'); c.width = 24; c.height = 24;
+  const g = c.getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high'; g.drawImage(fonte, 0, 0, 24, 24);
+  const px = g.getImageData(0, 0, 24, 24).data, v = Array.from({ length: 576 }, (_, i) => 0.299 * px[4 * i] + 0.587 * px[4 * i + 1] + 0.114 * px[4 * i + 2]);
+  const media = v.reduce((a, b) => a + b) / 576, w = v.map((x) => x - media), norma = Math.hypot(...w) || 1;
+  return w.map((x) => x / norma);
+}
+const parecidas = (a, b) => { const x = miniatura(a), y = miniatura(b); return x.reduce((s, v, i) => s + v * y[i], 0) >= MESMA_CENA; };
+
 export async function captura(raiz) {
-  const sessao = { id: crypto.randomUUID(), inicio: Date.now(), fim: null, percurso: [] };
+  const sessao = { id: crypto.randomUUID(), inicio: Date.now(), fim: null, percurso: [], leituras: [] };
   const hoje = diaDe(sessao.inicio);
   const todas = await listarTodasOcorrencias().catch(() => []);
   const anteriores = todas.filter((o) => diaDe(o.t) === hoje);
@@ -32,7 +44,7 @@ export async function captura(raiz) {
   const desta = [];
 
   let vivo = true, stream = null, relogioGps = null, trava = null, iaPronta = false;
-  let pos = null, pontoEndereco = null, salvoEm = 0, ultimoEm = 0, folhaAberta = null, sumir = 0;
+  let pos = null, pontoEndereco = null, salvoEm = 0, ultimoEm = 0, folhaAberta = null, sumir = 0, desenhos = [];
   let leitura = 0, contando = false, contouEm = 0;
   const historico = new Map(); // tipo -> se foi visto nas últimas 3 fotos em que a IA procurou por ele
   const contas = new Set(); // faixas sendo completadas até o outro lado da rua
@@ -56,6 +68,7 @@ export async function captura(raiz) {
       erroCamera,
       el('div', { class: 'painel' },
         el('div', { class: 'contagem' }, quantos, el('span', {}, rotulo, el('br'), situacao)),
+        el('button', { type: 'button', class: 'ligacao', onclick: () => folhaDeCores() }, 'O que cada cor significa'),
         el('div', { class: 'dupla' },
           botao([icone('mais', 24, 2.6), 'Marcar'], { onclick: () => marcar() }, 'claro'),
           botao('Encerrar', { onclick: () => encerrar() })))));
@@ -74,24 +87,39 @@ export async function captura(raiz) {
     else if (pos.precisao > PRECISAO_MAX) texto = 'Sinal de GPS fraco';
     else if (ultimoEm) {
       const min = Math.floor((Date.now() - ultimoEm) / 60000);
-      texto = min < 1 ? 'O último foi agora' : `O último foi há ${min} min`;
+      texto = `Último: ${TIPOS[desta.at(-1).tipo].curto.toLowerCase()}, ${min < 1 ? 'agora' : `há ${min} min`}`;
     } else texto = 'Procurando problemas';
-    if (leitura && stream && pos) texto += ` · leitura ${(leitura / 1000).toFixed(1).replace('.', ',')} s`;
+    if (leitura && stream && pos) texto += ` · leitura ${leitura} ms`;
     situacao.textContent = texto;
   }
   const relogio = setInterval(atualizarSituacao, 2000);
 
-  /** Desenha as molduras de tudo o que foi visto sobre o vídeo (que é cortado para cobrir a tela). */
+  function apagarMarcas() {
+    marcas.replaceChildren();
+    desenhos.forEach(URL.revokeObjectURL);
+    desenhos = [];
+  }
+
+  /** Desenha o contorno ou a moldura de tudo o que foi visto sobre o vídeo (que é cortado para cobrir a tela). */
   function destacar(achados, quadro) {
     clearTimeout(sumir);
+    apagarMarcas();
     const L = video.clientWidth, A = video.clientHeight;
     const esc = Math.max(L / quadro.width, A / quadro.height);
     const dx = (L - quadro.width * esc) / 2, dy = (A - quadro.height * esc) / 2;
+    // a rua já é outra: o contorno cairia em cima do que não é o problema, então fica só o nome
+    const mesma = achados.some((a) => CONTORNOS[a.tipo] && a.marca) && parecidas(quadro, video);
     let semLugar = 0; // só a cena foi reconhecida: as etiquetas ficam uma embaixo da outra, no meio
     marcas.replaceChildren(...achados.flatMap((a) => {
       const nome = TIPOS[a.tipo].visto || TIPOS[a.tipo].curto;
-      if (!a.caixa) {
+      if (!a.caixa || (CONTORNOS[a.tipo] && a.marca && !mesma)) {
         return [el('div', { class: 'etiqueta', style: `left:50%;top:calc(45% + ${44 * semLugar++}px);transform:translateX(-50%)` }, nome)];
+      }
+      if (CONTORNOS[a.tipo] && a.marca) { // o contorno colorido e um nome só, na mancha maior
+        const url = URL.createObjectURL(a.marca), [x, y, w] = a.caixa;
+        desenhos.push(url);
+        return [el('img', { src: url, alt: '', style: `left:${dx}px;top:${dy}px;width:${quadro.width * esc}px;height:${quadro.height * esc}px` }),
+          el('div', { class: 'etiqueta', style: `background:${CONTORNOS[a.tipo].cor};left:${Math.max(8, Math.min(L - 130, dx + (x + w / 2) * quadro.width * esc - 50))}px;top:${Math.max(8, Math.min(A - 44, dy + y * quadro.height * esc + 12))}px` }, nome)];
       }
       return [a.caixa, ...(a.outras || [])].flatMap(([x, y, w, h]) => {
         const esquerda = dx + x * quadro.width * esc, alto = dy + y * quadro.height * esc;
@@ -102,7 +130,7 @@ export async function captura(raiz) {
         ];
       });
     }));
-    sumir = setTimeout(() => marcas.replaceChildren(), 1600);
+    sumir = setTimeout(apagarMarcas, 1600);
   }
 
   // ---------- localização ----------
@@ -229,7 +257,7 @@ export async function captura(raiz) {
     const o = {
       id: crypto.randomUUID(), sessao: sessao.id, tipo, conf, caixa, outras, tinta, marca, origem, t: Date.now(),
       tipoIA: origem === 'ia' ? tipo : null,
-      lat: p?.lat ?? null, lon: p?.lon ?? null, precisao: p?.precisao ?? null,
+      lat: p?.lat ?? null, lon: p?.lon ?? null, precisao: p?.precisao ?? null, rumo: p?.rumo ?? null,
       endereco, foto: await canvasParaBlob(await borrarRostos(quadro), 0.75), obs: detalhe, incluir: !conferir,
       pintura: conferir ? 'conferir' : '',
     };
@@ -295,16 +323,19 @@ export async function captura(raiz) {
     const quadro = quadroAtual();
     if (!quadro) return;
     const p = gps.onde(); // onde a foto foi tirada
-    const { achados, olhados, inteira, ms } = await analisar(quadro, pos.vel !== null && pos.vel < PARADO);
+    const t = Date.now(), { achados, olhados, inteira, ms, modelos } = await analisar(quadro, pos.vel !== null && pos.vel < PARADO);
     if (!vivo) return;
     leitura = ms;
     const tipos = achados.map((a) => a.tipo);
-    for (const tipo of new Set([...olhados, ...tipos])) historico.set(tipo, [...(historico.get(tipo) || []), tipos.includes(tipo)].slice(-3));
+    sessao.leituras.push({ t, ms, vel: pos.vel ?? null, modelos, achados: tipos });
+    // a cena só olha uma foto em cada três: o que ela vê é contado à parte
+    const chave = (a) => (a.daCena ? `cena:${a.tipo}` : a.tipo), chaves = achados.map(chave);
+    for (const c of new Set([...olhados, ...chaves])) historico.set(c, [...(historico.get(c) || []), chaves.includes(c)].slice(-3));
     if (achados.length) destacar(achados, quadro);
     for (const a of achados) {
       // faixa com desgaste no limite também espera a segunda foto: a sombra de uma só pode enganar a medição
-      const basta = a.conf >= CONF_DIRETA && (!a.tinta || evidente(a.tinta));
-      if (basta || historico.get(a.tipo).filter(Boolean).length >= 2) {
+      const basta = a.conf >= (SUJEIRA.includes(chave(a)) ? CONF_SUJEIRA : CONF_DIRETA) && (!a.tinta || evidente(a.tinta));
+      if (basta || historico.get(chave(a)).filter(Boolean).length >= 2) {
         await registrar({ ...a, inteira: a.tipo === 'faixa' ? inteira : null, quadro, p, origem: 'ia' });
       }
     }
@@ -330,6 +361,7 @@ export async function captura(raiz) {
     vivo = false;
     clearInterval(relogio);
     clearTimeout(sumir);
+    apagarMarcas();
     document.removeEventListener('visibilitychange', aoVoltar);
     stream?.getTracks().forEach((t) => t.stop());
     if (relogioGps !== null) navigator.geolocation.clearWatch(relogioGps);

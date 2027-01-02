@@ -3,6 +3,8 @@
 import { controlado } from '/js/offline.js';
 
 const PERTO = 25; // m do eixo da pista: meia largura mais o erro comum do GPS
+const SEGUE = 30; // graus: até aqui o movimento acompanha a rodovia
+const CRUZA = 50; // graus: daqui para cima a pessoa atravessa a rodovia
 
 export const ORGAOS = {
   dnit: {
@@ -34,11 +36,11 @@ export function carregarRodovias() {
   return carga;
 }
 
-/** A rodovia mais próxima do ponto, se ele estiver em cima dela. */
-export function rodoviaEm(lat, lon) {
-  if (lat === null || lon === null) return null;
+/** As rodovias em cima do ponto, da mais próxima para a mais distante, com o ângulo entre cada uma e o movimento. */
+function rodoviasEm(lat, lon, rumo) {
+  if (lat === null || lon === null) return [];
   const kx = 111195 * Math.cos((lat * Math.PI) / 180), ky = 111195;
-  let melhor = null, menor = PERTO;
+  const perto = [];
   for (const t of trechos) {
     for (let i = 1; i < t.p.length; i++) {
       // o trecho em metros, com o ponto na origem
@@ -46,13 +48,38 @@ export function rodoviaEm(lat, lon) {
       const dx = (t.p[i][1] - lon) * kx - ax, dy = (t.p[i][0] - lat) * ky - ay;
       const f = Math.max(0, Math.min(1, -(ax * dx + ay * dy) / (dx * dx + dy * dy || 1)));
       const d = Math.hypot(ax + f * dx, ay + f * dy);
-      if (d <= menor) { menor = d; melhor = t; }
+      if (d > PERTO) continue;
+      const giro = Math.abs((Math.atan2(dx, dy) * 180) / Math.PI - (rumo ?? 0)) % 180; // ida e volta são a mesma via
+      perto.push({ t, d, angulo: Number.isFinite(rumo) ? Math.min(giro, 180 - giro) : null });
     }
   }
-  return melhor;
+  return perto.sort((a, b) => a.d - b.d);
 }
 
-export const sugerido = (o) => rodoviaEm(o.lat, o.lon)?.o || 'mun';
+/**
+ * Quem cuida do ponto pelo GPS. No cruzamento, a direção do movimento separa a rodovia da rua que passa por
+ * ela: quem segue a rodovia está nela, quem a atravessa está na rua da cidade. Parado, ou com ângulo no meio,
+ * fica a rodovia com `duvida`, e a revisão pergunta. Endereço de rodovia não deixa dúvida.
+ */
+export function indicado(o) {
+  const perto = rodoviasEm(o.lat, o.lon, o.rumo);
+  if (!perto.length) return { orgao: 'mun', rodovia: null, duvida: false };
+  const nela = perto.find((x) => x.angulo !== null && x.angulo <= SEGUE) || perto[0], rodovia = nela.t;
+  if (/^rodovia\b/i.test(o.endereco?.rua || '')) return { orgao: rodovia.o, rodovia, duvida: false };
+  if (perto.every((x) => x.angulo !== null && x.angulo >= CRUZA)) return { orgao: 'mun', rodovia, duvida: false };
+  return { orgao: rodovia.o, rodovia, duvida: nela.angulo === null || nela.angulo > SEGUE };
+}
 
-/** O destino escolhido na revisão ou, sem escolha, o sugerido pelo GPS. */
-export const orgaoDe = (o) => (ORGAOS[o.orgao] ? o.orgao : sugerido(o));
+/** O destino escolhido na revisão ou, sem escolha, o indicado pelo GPS. */
+export const orgaoDe = (o) => (ORGAOS[o.orgao] ? o.orgao : indicado(o).orgao);
+
+/** Falta a pessoa dizer se o problema está na rua da cidade ou na rodovia. */
+export const viaEmDuvida = (o) => !ORGAOS[o.orgao] && !o.resolvido && indicado(o).duvida;
+
+/** O aviso em Corrigir, quando há rodovia por perto. */
+export const notaDaVia = ({ orgao, rodovia, duvida }) => {
+  if (!rodovia) return '';
+  if (duvida) return `O ponto fica junto da ${rodovia.r}, e o GPS não deu certeza da via. Confira antes de enviar.`;
+  if (orgao === 'mun') return `O ponto fica junto da ${rodovia.r}, mas o trajeto atravessava a rodovia. Confira antes de enviar.`;
+  return `O GPS indica que o ponto está na ${rodovia.r}. Perto de marginal ou viaduto, confira antes de enviar.`;
+};

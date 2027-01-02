@@ -1,5 +1,5 @@
 /** Peças de interface usadas por várias telas. */
-import { $, el } from '/js/util.js';
+import { $, CONTORNOS, el } from '/js/util.js';
 
 /** Converte um SVG escrito no código (nunca dados do usuário) em elemento. */
 export function svg(texto) {
@@ -20,6 +20,7 @@ const ICONES = {
   mudo: '<path d="M4 10v4h3l4 3V7l-4 3zM15 10l5 5M20 10l-5 5"/>',
   olho: '<path d="M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>',
   mais: '<path d="M12 5v14M5 12h14"/>',
+  nao: '<circle cx="12" cy="12" r="9"/><path d="m6 18 12-12"/>',
 };
 
 export const icone = (nome, t = 24, s = 2.2) => svg(`<svg width="${t}" height="${t}" viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="${s}" stroke-linecap="round" stroke-linejoin="round">${ICONES[nome]}</g></svg>`);
@@ -47,6 +48,17 @@ export function folha(...conteudo) {
   d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
   document.body.append(d);
   d.showModal();
+  return d;
+}
+
+/** O que cada cor do contorno significa, por cima da tela aberta. */
+export function folhaDeCores() {
+  const d = folha(el('div', { class: 'cores' }, el('h2', {}, 'O que cada cor significa'),
+    el('ul', {}, Object.values(CONTORNOS).map((c) => el('li', {}, el('i', { style: `background:${c.cor}` }), el('span', { class: 'duas' }, el('b', {}, c.nome), el('span', {}, c.oque))))),
+    el('h3', {}, 'O que a IA não deve marcar'),
+    el('ul', { class: 'nao' }, ['Areia, brita e tijolo de obra', 'Galho na árvore e jardim cuidado', 'Desenho de placa e letreiro de loja', 'Tatuagem em pessoas'].map((t) => el('li', {}, icone('nao', 22, 2), t))),
+    el('p', { class: 'suave' }, 'Se ela marcar por engano, corrija na revisão.'),
+    botao('Fechar', { onclick: () => d.close() })));
   return d;
 }
 

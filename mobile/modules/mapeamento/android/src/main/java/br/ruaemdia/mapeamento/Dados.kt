@@ -3,6 +3,7 @@ package br.ruaemdia.mapeamento
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.os.Build
 import android.util.AtomicFile
 import org.json.JSONArray
 import org.json.JSONObject
@@ -164,13 +165,16 @@ data class Registro(
     var orgao: String = "", // destino escolhido na revisão; vazio = o sugerido pelo GPS
     // lombada achada pela IA: "conferir" até a pessoa dizer, na revisão, se a pintura está "apagada" ou "boa"
     var pintura: String = "",
+    // a pessoa disse que a IA errou e que não é problema: "material" (de obra) ou "nada"; fica fora do documento
+    var naoE: String = "",
+    var rumo: Double? = null, // para onde a pessoa ia, em graus; null = parada, sem certeza ou ponto arrastado no mapa
 ) {
     fun foto(context: Context) = File(context.filesDir, if (versao == 0) "fotos/$id.jpg" else "fotos/$id-$versao.jpg")
 
     /** Cópia sem o contorno desenhado, para treinar a IA; só existe quando há caixa. */
     fun limpa(context: Context) = File(context.filesDir, "fotos/$id-limpa.jpg")
 
-    /** A medição de tinta da faixa ou o contorno do buraco, da rachadura e da pintura gasta, transparente, para mostrar por cima da foto. */
+    /** A medição de tinta da faixa ou o contorno do problema, transparente, para mostrar por cima da foto. */
     fun marca(context: Context) = File(context.filesDir, "fotos/$id-tinta.png")
 }
 
@@ -245,12 +249,15 @@ object Registros {
         registro.foto(context).delete()
         registro.limpa(context).delete()
         registro.marca(context).delete()
+        val dia = diaDe(registro.t)
+        if (l.none { diaDe(it.t) == dia }) Leituras.apagar(context, dia)
     }
 
     @Synchronized
     fun apagarTudo(context: Context) {
         File(context.filesDir, "fotos").deleteRecursively()
         Percursos.apagar(context)
+        Leituras.apagarTudo(context)
         lista = mutableListOf()
         gravar(context, emptyList())
     }
@@ -276,7 +283,7 @@ object Registros {
         .put("outras", caixasEmJson(r.outras)).put("tinta", r.tinta?.let { l -> JSONArray(l.map { it.toDouble() }) })
         .put("antigo", r.antigo)
         .put("urgente", r.urgente).put("escola", r.escola).put("resolvido", r.resolvido).put("junto", r.junto).put("orgao", r.orgao)
-        .put("pintura", r.pintura)
+        .put("pintura", r.pintura).put("naoE", r.naoE).put("rumo", r.rumo)
         .put("endereco", r.endereco?.let {
             JSONObject().put("rua", it.rua).put("numero", it.numero).put("bairro", it.bairro).put("cep", it.cep)
                 .apply { if (it.outroBairro.isNotEmpty()) put("outroBairro", it.outroBairro).put("outroCep", it.outroCep).put("outroNumero", it.outroNumero) }
@@ -309,12 +316,14 @@ object Registros {
         o.optString("junto"),
         o.optString("orgao"),
         o.optString("pintura"),
+        o.optString("naoE"),
+        if (o.has("rumo")) o.getDouble("rumo") else null,
     )
 }
 
 private fun caixasEmJson(caixas: List<List<Float>>) = JSONArray(caixas.map { c -> JSONArray(c.map { it.toDouble() }) })
 
-/** Zip com as fotos de um dia e o que foi corrigido, para treinar a IA. Não leva endereço nem coordenadas. */
+/** Zip com as fotos de um dia, o que foi corrigido e o tempo de cada leitura, para treinar e acelerar a IA. Não leva endereço nem coordenadas. */
 fun exportarDia(context: Context, dia: String): File {
     val registros = Registros.todos(context).filter { diaDe(it.t) == dia }
     check(registros.isNotEmpty()) { "Nada para exportar." }
@@ -335,13 +344,22 @@ fun exportarDia(context: Context, dia: String): File {
                     .put("caixa", r.caixa?.let { c -> JSONArray(c.map { it.toDouble() }) } ?: JSONObject.NULL)
                     .put("outras", caixasEmJson(r.outras))
                     .put("tinta", r.tinta?.let { l -> JSONArray(l.take(4).map { it.toDouble() }) } ?: JSONObject.NULL)
-                    .put("incluir", r.incluir).put("obs", r.obs).put("junto", r.junto).put("pintura", r.pintura)
+                    .put("incluir", r.incluir).put("obs", r.obs).put("junto", r.junto).put("pintura", r.pintura).put("naoE", r.naoE)
                     // registros antigos da IA só têm a foto com o contorno amarelo desenhado
                     .put("contorno", r.antigo && r.origem == "ia"),
             )
         }
         zip.putNextEntry(ZipEntry("dados.json"))
         zip.write(dados.toString(1).toByteArray())
+        zip.closeEntry()
+        val leituras = Leituras.doDia(context, dia)
+        val aparelho = JSONObject().put("app", "android").put("modelo", "${Build.MANUFACTURER} ${Build.MODEL}").put("android", Build.VERSION.RELEASE)
+            .put("nucleos", Runtime.getRuntime().availableProcessors())
+        zip.putNextEntry(ZipEntry("leituras.json"))
+        zip.write(
+            JSONObject().put("aparelho", aparelho).put("resumo", resumir(leituras)?.let { JSONObject(it.paraMapa()) } ?: JSONObject.NULL)
+                .put("leituras", JSONArray(leituras.map(Leituras::paraJson))).toString(1).toByteArray(),
+        )
         zip.closeEntry()
     }
     return destino

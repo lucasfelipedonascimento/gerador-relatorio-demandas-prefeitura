@@ -3,10 +3,10 @@ import { useEffect, useState } from 'react';
 import { Alert, Pressable, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import Mapeamento, { type Registro } from '../../modules/mapeamento';
+import Mapeamento, { type Registro, type ResumoLeituras } from '../../modules/mapeamento';
 import { Mapa } from '../Mapa';
 import { orgaoDe } from '../orgaos';
-import { aConferir, agrupar, jaMapeados, plural, textoDia, tudo, vaiNoDocumento, type Grupo } from '../dados';
+import { aConferir, agrupar, jaMapeados, plural, textoDia, textoLeituras, tudo, vaiNoDocumento, type Grupo } from '../dados';
 import { Botao, Caixa, Cor, Icone, Voltar, avisar, estilos } from '../ui';
 
 /** Os problemas de um dia, por bairro. */
@@ -21,9 +21,11 @@ export function Resumo({ dia, registros, rodando, mudou, voltar, abrir, gerar }:
 }) {
   const { bottom } = useSafeAreaInsets();
   const [percursos, setPercursos] = useState<[number, number][][]>([]);
+  const [tempos, setTempos] = useState<ResumoLeituras | null>(null);
   const [fora, setFora] = useState<Set<string>>(new Set());
   useEffect(() => {
     Mapeamento.percurso(dia).then(setPercursos).catch(console.warn);
+    Mapeamento.leituras(dia).then(setTempos).catch(console.warn);
   }, [dia]);
 
   const grupos = agrupar(registros);
@@ -101,6 +103,7 @@ export function Resumo({ dia, registros, rodando, mudou, voltar, abrir, gerar }:
             aoTocar={() => (fotos ? gerar(escolhidos) : avisar('Escolha ao menos um bairro.'))}
           />
           <Botao rotulo="Exportar fotos e correções" variante="claro" aoTocar={exportar} />
+          {!!tempos && <Text style={estilos.hora}>{textoLeituras(tempos)}</Text>}
           <Botao rotulo="Apagar os registros deste dia" variante="perigo" aoTocar={apagarDia} />
         </View>
       </ScrollView>

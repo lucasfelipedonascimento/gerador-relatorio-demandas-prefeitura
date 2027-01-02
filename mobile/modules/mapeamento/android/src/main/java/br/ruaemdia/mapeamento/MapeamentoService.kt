@@ -40,16 +40,20 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
-import java.util.Locale
+import java.io.File
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sqrt
 
-/** Um tipo de problema visto há pouco, para as molduras sobre a câmera. Sem caixas quando a IA só classifica a cena. */
-class Destaque(val tipo: String, val caixas: List<RectF>, val proporcao: Double, val quando: Long)
+/**
+ * Um tipo de problema visto há pouco, para as molduras sobre a câmera. Sem caixas quando a IA só classifica a cena.
+ * [marca]: o contorno colorido, do formato da foto, no lugar da moldura.
+ */
+class Destaque(val tipo: String, val caixas: List<RectF>, val proporcao: Double, val quando: Long, val marca: File? = null)
 
 /** O que a tela e o botão flutuante mostram. Escrito pelo serviço. */
 object Estado {
@@ -84,7 +88,7 @@ object Estado {
         !iaPronta -> "Preparando o reconhecimento…"
         posicao == null -> "Esperando o GPS"
         !gpsBom() -> "Sinal de GPS fraco"
-        msUltima > 0 -> "Mapeando agora · leitura ${"%.1f".format(Locale("pt", "BR"), msUltima / 1000.0)} s"
+        msUltima > 0 -> "Mapeando agora · leitura $msUltima ms"
         else -> "Mapeando agora"
     }
 
@@ -92,14 +96,18 @@ object Estado {
     private const val IDADE_MAX = 60_000 // ms
 }
 
-private const val INTERVALO = 300L // ms entre imagens guardadas; a IA pega uma assim que termina a anterior
+private const val INTERVALO = 300L // ms entre imagens guardadas enquanto a IA trabalha; quando ela termina, pega a próxima da câmera
+private const val GRAUS_A_CADA = 15_000L // ms entre as medidas de temperatura
 private const val ENTRE_FAIXAS = 3000L // ms: folga entre as contas da faixa de um lado ao outro, quando a medição comum não viu desgaste
 private const val PARADO = 2f // m/s: abaixo disso dá para olhar mais coisas em cada foto
 private const val CONF_DIRETA = 0.65f // acima disso basta um quadro; abaixo, 2 dos últimos 3
+private const val CONF_SUJEIRA = 0.8f // entulho e lixo: olhados em toda foto, dá tempo de ver duas vezes, e a foto tremida engana uma
+private val SUJEIRA = setOf("entulho", "lixo")
 private const val RAIO_REPETIDO = 20.0 // m
 private const val FOLGA_CONTINUA = 5000L // ms sem ver até considerar que passou
 private const val RAIO_CONTINUO = 60.0 // m
 const val DURACAO_DESTAQUE = 1600L // ms que a moldura fica na tela
+private const val MESMA_CENA = 0.65 // semelhança entre a foto analisada e o que a câmera mostra agora; fotos diferentes ficam abaixo disso
 private const val CANAL = "mapeamento"
 private const val AVISO = 1
 const val ACAO_ENCERRAR = "br.ruaemdia.app.ENCERRAR"
@@ -140,6 +148,7 @@ class MapeamentoService : LifecycleService(), LocationListener {
     private val vistos = ConcurrentHashMap<String, Visto>()
     private val pendentes = ConcurrentHashMap<String, Registro>() // detectados que ainda não foram gravados
     private var inicioImagem = 0L // thread da câmera
+    private var inicioAnalise = 0L // thread da câmera
 
     private val relogio = object : Runnable {
         override fun run() {
@@ -189,6 +198,7 @@ class MapeamentoService : LifecycleService(), LocationListener {
             try {
                 Estado.encontradas = hoje().size
                 enderecos // já deixa carregado
+                Leituras.apagarAntigas(this)
                 ia = Ia(this)
                 Estado.iaPronta = true
             } catch (e: Throwable) {
@@ -313,7 +323,9 @@ class MapeamentoService : LifecycleService(), LocationListener {
     /** Guarda a imagem mais recente e, se a IA estiver livre, manda analisar. */
     private fun aoReceber(imagem: ImageProxy) {
         val agora = SystemClock.elapsedRealtime()
-        if (Estado.pausado || agora - inicioImagem < INTERVALO) {
+        // a IA livre não espera a vez: no carro, cada 0,1 s parado é 1 m de rua sem olhar
+        val livre = Estado.iaPronta && !analisando.get() && agora - inicioAnalise >= INTERVALO
+        if (Estado.pausado || (!livre && agora - inicioImagem < INTERVALO)) {
             imagem.close()
             return
         }
@@ -324,6 +336,7 @@ class MapeamentoService : LifecycleService(), LocationListener {
             Estado.ultimaImagemEm = agora
             if (!Estado.iaPronta) return
             if (!analisando.compareAndSet(false, true)) return
+            inicioAnalise = agora
             val pos = onde() // onde a foto foi tirada
             analise.execute { analisar(quadro, pos) }
         } catch (e: Exception) {
@@ -336,21 +349,27 @@ class MapeamentoService : LifecycleService(), LocationListener {
         try {
             val modelo = ia ?: return
             val inicio = SystemClock.elapsedRealtime()
-            val vistosAgora = mutableSetOf<String>()
+            val quando = System.currentTimeMillis()
+            val vistosAgora = mutableSetOf<String>() // chaves
+            val tipos = mutableSetOf<String>()
             val parado = Estado.posicao?.let { it.hasSpeed() && it.speed < PARADO } == true
             val daFaixa = ArrayList<Achado>() // espera a análise acabar: aí já se sabe o que levar até o outro lado da rua
             val r = modelo.analisar(quadro, parado) { achados ->
                 destacar(achados, quadro)
-                vistosAgora.addAll(achados.map { it.tipo })
+                vistosAgora.addAll(achados.map { it.chave })
+                tipos.addAll(achados.map { it.tipo })
                 val (faixas, demais) = achados.partition { it.tipo == "faixa" }
                 daFaixa += faixas
                 aplicarRegras(demais, quadro, pos)
             }
             aplicarRegras(daFaixa, quadro, pos, r.inteira)
             if (daFaixa.isEmpty() && r.inteira != null) conferirFaixa(r.inteira, quadro, pos)
-            for (tipo in r.olhados + vistosAgora) historico[tipo] = (historico[tipo].orEmpty() + (tipo in vistosAgora)).takeLast(2)
+            for (c in r.olhados + vistosAgora) historico[c] = (historico[c].orEmpty() + (c in vistosAgora)).takeLast(2)
             Estado.msUltima = SystemClock.elapsedRealtime() - inicio
             Estado.analises++
+            val vel = Estado.posicao?.takeIf { it.hasSpeed() }?.speed?.toDouble()
+            val leitura = Leitura(quando, Estado.msUltima.toInt(), vel, bateria(), r.tempos, tipos.toList())
+            gravacao.execute { runCatching { Leituras.guardar(this, leitura) }.onFailure { Log.w(TAG, "tempo da leitura não gravado", it) } }
             if (!Estado.appVisivel) Estado.analisesForaDaTela++
         } catch (e: Exception) {
             Log.w(TAG, "falha na análise", e)
@@ -359,12 +378,58 @@ class MapeamentoService : LifecycleService(), LocationListener {
         }
     }
 
+    private var graus: Double? = null
+    private var grausEm = -GRAUS_A_CADA
+
+    /** °C da bateria, para saber se o calor deixa a leitura lenta. */
+    private fun bateria(): Double? {
+        val agora = SystemClock.elapsedRealtime()
+        if (agora - grausEm >= GRAUS_A_CADA) {
+            grausEm = agora
+            graus = temperaturaDaBateria(this)
+        }
+        return graus
+    }
+
     /** Mostra tudo o que foi visto: cada tipo troca só a sua moldura e some sozinho quando deixa de ser visto. */
     private fun destacar(achados: List<Achado>, quadro: Bitmap) {
         if (Estado.pausado) return
         val agora = SystemClock.elapsedRealtime()
-        val novos = achados.map { Destaque(it.tipo, listOfNotNull(it.caixa) + it.outras, quadro.width.toDouble() / quadro.height, agora) }
+        val coloridos = achados.any { it.tipo in CONTORNADOS && it.marca != null }
+        // a rua já é outra: o contorno cairia em cima do que não é o problema, então fica só o nome
+        val mesma = coloridos && Estado.ultimaImagem?.let { it === quadro || parecidas(quadro, it) } != false
+        val novos = achados.map {
+            val proporcao = quadro.width.toDouble() / quadro.height
+            if (it.tipo in CONTORNADOS && it.marca != null && !mesma) Destaque(it.tipo, emptyList(), proporcao, agora)
+            else Destaque(it.tipo, listOfNotNull(it.caixa) + it.outras, proporcao, agora, contornoAoVivo(it))
+        }
         Estado.destaques = Estado.destaques.filter { d -> agora - d.quando < DURACAO_DESTAQUE && novos.none { it.tipo == d.tipo } } + novos
+    }
+
+    /** A imagem em 24 x 24 tons de cinza, com média zero, para comparar cenas. */
+    private fun miniatura(img: Bitmap): DoubleArray {
+        // em duas etapas: reduzir demais de uma vez pula pontos
+        val px = IntArray(576)
+        Bitmap.createScaledBitmap(Bitmap.createScaledBitmap(Bitmap.createScaledBitmap(img, 384, 384, true), 96, 96, true), 24, 24, true).getPixels(px, 0, 24, 0, 0, 24, 24)
+        val v = DoubleArray(576) { 0.299 * (px[it] shr 16 and 255) + 0.587 * (px[it] shr 8 and 255) + 0.114 * (px[it] and 255) }
+        val media = v.average()
+        val norma = sqrt(v.sumOf { (it - media) * (it - media) }).takeIf { it > 0 } ?: 1.0
+        return DoubleArray(576) { (v[it] - media) / norma }
+    }
+
+    private fun parecidas(a: Bitmap, b: Bitmap): Boolean {
+        val y = miniatura(b)
+        return miniatura(a).withIndex().sumOf { (i, v) -> v * y[i] } >= MESMA_CENA
+    }
+
+    /** O contorno num arquivo que a tela consegue abrir; os que já sumiram da tela são apagados. Sem o app à vista, nem grava. */
+    private fun contornoAoVivo(a: Achado): File? {
+        val marca = a.marca?.takeIf { a.tipo in CONTORNADOS && Estado.appVisivel } ?: return null
+        val pasta = File(cacheDir, "contornos").apply { mkdirs() }
+        val agora = System.currentTimeMillis()
+        pasta.listFiles()?.filter { agora - it.lastModified() > 3 * DURACAO_DESTAQUE }?.forEach { it.delete() }
+        return runCatching { File(pasta, "${a.tipo}-$agora.png").also { f -> f.outputStream().use { marca.compress(Bitmap.CompressFormat.PNG, 100, it) } } }
+            .onFailure { Log.w(TAG, "contorno fora da tela", it) }.getOrNull()
     }
 
     private fun emPe(imagem: ImageProxy): Bitmap {
@@ -407,8 +472,8 @@ class MapeamentoService : LifecycleService(), LocationListener {
         if (pos == null) return
         for (a in achados) {
             // faixa com desgaste no limite também espera a segunda foto: a sombra de uma só pode enganar a medição
-            val basta = direto || (a.conf >= CONF_DIRETA && a.tinta?.evidente != false)
-            if (!basta && historico[a.tipo].orEmpty().none { it }) continue
+            val basta = direto || (a.conf >= (if (a.chave in SUJEIRA) CONF_SUJEIRA else CONF_DIRETA) && a.tinta?.evidente != false)
+            if (!basta && historico[a.chave].orEmpty().none { it }) continue
             val agora = System.currentTimeMillis()
             val visto = vistos[a.tipo]
             // visto sem interrupção enquanto o carro anda também é o mesmo problema
@@ -426,7 +491,7 @@ class MapeamentoService : LifecycleService(), LocationListener {
                         try {
                             medir(igual, m)
                             val limpa = Rostos.borrar(this, quadro)
-                            Registros.salvar(this, igual, marcado(limpa, m), limpa.takeIf { m.caixa != null }, m.marca)
+                            Registros.salvar(this, igual, marcado(limpa, m), limpa.takeIf { temMoldura(m) }, m.marca)
                         } catch (e: Exception) {
                             Log.w(TAG, "falha ao trocar a foto", e)
                         }
@@ -453,10 +518,13 @@ class MapeamentoService : LifecycleService(), LocationListener {
         }
     }
 
-    /** Cópia da foto com o contorno de tudo o que a IA viu desse tipo. */
+    /** O contorno colorido fica num arquivo à parte: a foto não leva moldura. */
+    private fun temMoldura(a: Achado?) = a?.caixa != null && !(a.tipo in CONTORNADOS && a.marca != null)
+
+    /** Cópia da foto com a moldura de tudo o que a IA viu desse tipo. */
     private fun marcado(quadro: Bitmap, achado: Achado?): Bitmap {
+        if (!temMoldura(achado)) return quadro
         val caixas = listOfNotNull(achado?.caixa) + achado?.outras.orEmpty()
-        if (caixas.isEmpty()) return quadro
         val copia = quadro.copy(Bitmap.Config.ARGB_8888, true)
         val traco = Paint().apply {
             style = Paint.Style.STROKE
@@ -491,7 +559,7 @@ class MapeamentoService : LifecycleService(), LocationListener {
     private fun criar(tipo: String, conf: Float, origem: String, pos: Onde?, achado: Achado? = null) = Registro(
         UUID.randomUUID().toString(), tipo, conf, System.currentTimeMillis(),
         pos?.lat, pos?.lon, pos?.let { enderecos?.buscar(it.lat, it.lon, it.precisao) }, origem,
-        tipoIA = tipo.takeIf { origem == "ia" }, obs = achado?.detalhe.orEmpty(),
+        tipoIA = tipo.takeIf { origem == "ia" }, obs = achado?.detalhe.orEmpty(), rumo = pos?.rumo,
     ).apply {
         if (achado != null) medir(this, achado)
         // a IA não sabe se a pintura está apagada: fica fora do documento até a pessoa responder na revisão
@@ -505,7 +573,7 @@ class MapeamentoService : LifecycleService(), LocationListener {
     private fun gravar(r: Registro, foto: Bitmap, achado: Achado? = null) {
         val quadro = Rostos.borrar(this, foto)
         val pos = r.lat?.let { lat -> r.lon?.let { lon -> lat to lon } }
-        Registros.salvar(this, r, marcado(quadro, achado), quadro.takeIf { achado?.caixa != null }, achado?.marca)
+        Registros.salvar(this, r, marcado(quadro, achado), quadro.takeIf { temMoldura(achado) }, achado?.marca)
         Estado.encontradas = hoje().size
         val antigo = pos != null && Registros.todos(this).any {
             it.tipo == r.tipo && it.incluir && it.resolvido == 0L && diaDe(it.t) < diaDe(r.t) &&

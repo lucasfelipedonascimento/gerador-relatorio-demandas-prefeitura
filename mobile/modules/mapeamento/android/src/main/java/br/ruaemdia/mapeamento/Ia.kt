@@ -12,8 +12,11 @@ import android.graphics.RectF
 import org.json.JSONArray
 import org.json.JSONObject
 import java.nio.FloatBuffer
+import java.util.IdentityHashMap
+import java.util.TreeMap
 import kotlin.math.ceil
 import kotlin.math.exp
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -28,10 +31,14 @@ import kotlin.math.sqrt
 data class Achado(
     val tipo: String, val conf: Float, val caixa: RectF?, val outras: List<RectF> = emptyList(), val tinta: Tinta? = null,
     val marca: Bitmap? = null, val notas: List<Float> = emptyList(), val detalhe: String = "",
-)
+    val daCena: Boolean = false,
+) {
+    /** A cena só olha uma foto em cada três: o que ela vê é contado à parte. */
+    val chave get() = if (daCena) "cena:$tipo" else tipo
+}
 
-/** [olhados]: os tipos que esta foto poderia mostrar. [inteira]: a faixa de pedestre a levar até o outro lado da rua. */
-class Analise(val olhados: Set<String>, val inteira: FaixaAMedir?)
+/** [olhados]: as chaves ([Achado.chave]) que esta foto poderia mostrar. [inteira]: a faixa de pedestre a levar até o outro lado da rua. [tempos]: ms de cada modelo. */
+class Analise(val olhados: Set<String>, val inteira: FaixaAMedir?, val tempos: Map<String, Int>)
 
 private const val LADO = 640
 private const val LADO_CENA = 224
@@ -46,11 +53,12 @@ private val FAIXA = Deteccao(listOf("faixa"), floatArrayOf(0.5f), soRua = true)
 private const val FAIXA_CERTA = 0.7f
 private const val FAIXA_PARTE = 0.1
 private const val LADO_PINTURA = 512 // linhas, ciclofaixa, lombada, piso e a segunda opinião da faixa (Pintura.kt)
-private val TODA_FOTO = setOf("buraco", "rachadura", "faixa", "linha", "ciclofaixa", "lombada")
-// a classe de placa do cidade.onnx não é mais usada: o corte 2 nunca é alcançado
-private val CIDADE = Deteccao(listOf("pichacao", "placa"), floatArrayOf(0.7f, 2f), soRua = false)
-// entulho pequeno e distante, visto de carro ou moto (experimental): só a classe de entulho é usada
-private val ENTULHO = Deteccao(listOf("lixo", "entulho", "poda"), floatArrayOf(2f, 0.8f, 2f), soRua = false)
+private val TODA_FOTO = setOf("buraco", "rachadura", "faixa", "linha", "ciclofaixa", "lombada", "entulho", "lixo", "poda", "mato")
+// a mancha de lixo ou entulho com chance de não ser nada a partir de NADA sai
+private const val CONFERIDAS = 3
+private const val FOLGA_MANCHA = 1.15
+private const val NADA = 0.5
+private const val LIMIAR_TRAVA = 0.4f // pessoa, bicicleta e moto: o que está dentro delas não é pichação
 // placa em duas etapas (experimental): um modelo acha a placa, outro diz se o recorte está danificado
 private const val LIMIAR_PLACA = 0.5f
 private const val LIMIAR_DANO = 0.8f
@@ -69,19 +77,22 @@ class Ia(context: Context) : AutoCloseable {
         // metade dos núcleos: o outro app (navegação) também precisa do processador
         setIntraOpNumThreads(min(4, max(1, Runtime.getRuntime().availableProcessors() / 2)))
     }
+    private val nomes = IdentityHashMap<OrtSession, String>()
+    private val tempos = TreeMap<String, Long>() // nanossegundos de cada modelo na leitura atual
     private val vias = abrir(context, "vias.onnx")
     private val areaDano = abrir(context, "dano-area.onnx")
-    private val cidade = abrir(context, "cidade.onnx")
+    private val pichacao = abrir(context, "pichacao.onnx")
     private val cena = abrir(context, "cena.onnx")
     private val faixa = abrir(context, "faixa.onnx")
     private val areaFaixa = abrir(context, "faixa-area.onnx")
     private val estadoFaixa = abrir(context, "faixa-estado.onnx")
     private val placa = abrir(context, "placa.onnx")
     private val estadoPlaca = abrir(context, "placa-estado.onnx")
-    private val entulho = abrir(context, "entulho.onnx")
+    private val descarte = abrir(context, "descarte.onnx")
+    private val veiculo by lazy { abrir(context, "veiculo.onnx").also { veiculoAberto = it } } // só quando parece haver pichação
+    private var veiculoAberto: OrtSession? = null
     private val pintura = abrir(context, "pintura.onnx")
     private var vez = 0 // de quem é a vez no revezamento
-    private var comLixo = false // se a última cena mostrou lixo ou entulho
     private val classes: List<String>
     private val frases: List<FloatArray>
     private val suave = Paint(Paint.FILTER_BITMAP_FLAG)
@@ -97,7 +108,7 @@ class Ia(context: Context) : AutoCloseable {
     private val viesEntulho: FloatArray
     private val escalaEntulho: Double
     private val corteEntulho: Double
-    private val classeEntulho: Int
+    private val classesDaCena: List<String>
 
     init {
         val json = JSONObject(context.assets.open("cena.json").bufferedReader().use { it.readText() })
@@ -118,7 +129,7 @@ class Ia(context: Context) : AutoCloseable {
         escalaEntulho = cabeca.getDouble("escala")
         corteEntulho = cabeca.getDouble("corte")
         val nomes = cabeca.getJSONArray("classes")
-        classeEntulho = (0 until nomes.length()).first { nomes.getString(it) == "entulho" }
+        classesDaCena = List(nomes.length()) { nomes.getString(it) }
         val t = mais.getJSONArray("tipos")
         novos = List(t.length()) { i ->
             val o = t.getJSONObject(i)
@@ -144,8 +155,8 @@ class Ia(context: Context) : AutoCloseable {
         return DoubleArray(p.size) { p[it] / total }
     }
 
-    /** Chance de ser entulho, pela cabeça treinada. */
-    private fun chanceDeEntulho(e: FloatArray, norma: Double): Double {
+    /** Chance de ser [classe] (nada, lixo, entulho ou galhos), pela cabeça treinada. */
+    private fun chanceNaCena(e: FloatArray, norma: Double, classe: String): Double {
         val s = DoubleArray(pesosEntulho.size) { c ->
             var soma = 0.0
             for (i in e.indices) soma += pesosEntulho[c][i] * e[i]
@@ -153,64 +164,156 @@ class Ia(context: Context) : AutoCloseable {
         }
         val topo = s.max()
         val p = DoubleArray(s.size) { exp(s[it] - topo) }
-        return p[classeEntulho] / p.sum()
+        return p[classesDaCena.indexOf(classe)] / p.sum()
     }
 
     private fun abrir(context: Context, nome: String) =
-        ambiente.createSession(context.assets.open(nome).use { it.readBytes() }, opcoes)
+        ambiente.createSession(context.assets.open(nome).use { it.readBytes() }, opcoes).also { nomes[it] = nome.removeSuffix(".onnx") }
+
+    /** Roda um modelo e soma o tempo dele na leitura atual. */
+    private fun OrtSession.correr(entradas: Map<String, OnnxTensor>): OrtSession.Result {
+        val inicio = System.nanoTime()
+        return run(entradas).also { tempos.merge(nomes[this] ?: "outro", System.nanoTime() - inicio, Long::plus) }
+    }
 
     /**
      * Roda os modelos um a um e entrega o que cada um achou assim que ele responde, sem esperar os demais.
-     * O que está no chão e passa depressa (buraco, rachadura, faixa, linhas, lombada) é procurado em toda foto. O resto
-     * se reveza, um por foto, ou dois com o celular parado.
+     * O que está no chão e passa depressa (buraco, rachadura, faixa, linhas, lombada, entulho, lixo, galhos e mato) é
+     * procurado em toda foto. O resto se reveza, um por foto, ou dois com o celular parado.
      */
     fun analisar(imagem: Bitmap, parado: Boolean, achou: (List<Achado>) -> Unit): Analise {
         fun entregar(achados: List<Achado>) {
             if (achados.isNotEmpty()) achou(achados)
         }
+        tempos.clear()
         val doAsfalto = detectar(vias, imagem, VIAS)
         entregar(listOfNotNull(doAsfalto.find { it.tipo == "buraco" }?.let { contornar(imagem, it) }))
-        val p = verPintura(imagem)
-        val (apagada, inteira) = acharFaixas(imagem, p)
+        val chao = quadrado(imagem, imagem.height - min(imagem.height, imagem.width))
+        val p = rodar(pintura, chao, "pintura")
+        val (apagada, inteira) = if (parado || podeTerFaixa(p)) acharFaixas(imagem, p) else null to null
         entregar(listOfNotNull(apagada))
         entregar(acharPinturas(imagem, p))
         entregar(listOfNotNull(doAsfalto.find { it.tipo == "rachadura" }?.takeUnless { ehParalelepipedo(imagem) }?.let { contornar(imagem, it) }))
+        val d = rodar(descarte, chao, "descarte")
+        val manchas = lerDescarte(d, p)
+        val vistos = emAchados(imagem, conferir(imagem, manchas))
+        entregar(vistos)
         val olhados = TODA_FOTO.toMutableSet()
         repeat(if (parado) 2 else 1) {
-            when (vez++ % 4) {
+            when (vez++ % 3) {
                 0 -> {
-                    val daCena = classificarCena(imagem)
-                    comLixo = daCena.any { it.tipo == "lixo" || it.tipo == "entulho" }
-                    olhados += classes + "entulho" + novos.map { it.tipo }
-                    entregar(daCena)
+                    olhados += (classes + "entulho" + novos.map { it.tipo }).map { "cena:$it" }
+                    entregar(olharCena(imagem, p, d, manchas, vistos))
                 }
                 1 -> {
-                    olhados += CIDADE.tipos[0]
-                    entregar(detectar(cidade, imagem, CIDADE))
+                    olhados += "pichacao"
+                    entregar(listOfNotNull(acharPichacao(imagem, chao)))
                 }
-                // o detector de entulho só entra quando a cena não mostrou lixo nem entulho
-                2 -> if (!comLixo) entregar(detectar(entulho, imagem, ENTULHO))
                 else -> {
                     olhados += "placa"
                     entregar(listOfNotNull(acharPlacaDanificada(imagem)))
                 }
             }
         }
-        return Analise(olhados, inteira)
+        return Analise(olhados, inteira, tempos.mapValues { (it.value / 1e6).roundToInt() })
     }
 
-    /** A saída do modelo de pintura para o quadrado de baixo da foto. */
-    private fun verPintura(img: Bitmap): FloatArray {
+    /** Um quadrado da foto (em pé) ou ela inteira (deitada), no tamanho que os modelos de pintura, descarte e pichação leem. */
+    private fun quadrado(img: Bitmap, topo: Int): Bitmap {
         val tela = Bitmap.createBitmap(LADO_PINTURA, LADO_PINTURA, Bitmap.Config.ARGB_8888)
         // foto deitada: passa antes pela metade, porque reduzir demais de uma vez pula pontos e a linha fina some
         val larga = img.width > 2 * LADO_PINTURA
         val foto = if (larga) Bitmap.createScaledBitmap(img, img.width / 2, img.height, true) else img
-        Canvas(tela).drawBitmap(foto, Rect(0, img.height - min(img.height, img.width), foto.width, img.height), Rect(0, 0, LADO_PINTURA, LADO_PINTURA), suave)
-        return tensor(tela, ZERO, UM).use { entrada ->
-            pintura.run(mapOf("images" to entrada)).use { r ->
-                val buffer = (r.get("pintura").get() as OnnxTensor).floatBuffer
-                FloatArray(buffer.remaining()).also { buffer.get(it) }
+        Canvas(tela).drawBitmap(foto, Rect(0, topo, foto.width, topo + min(img.height, img.width)), Rect(0, 0, LADO_PINTURA, LADO_PINTURA), suave)
+        return tela
+    }
+
+    private fun rodar(modelo: OrtSession, tela: Bitmap, saida: String): FloatArray = tensor(tela, ZERO, UM).use { entrada ->
+        modelo.correr(mapOf("images" to entrada)).use { r ->
+            val buffer = (r.get(saida).get() as OnnxTensor).floatBuffer
+            FloatArray(buffer.remaining()).also { buffer.get(it) }
+        }
+    }
+
+    /** O vetor da imagem no cena.onnx e o tamanho dele. */
+    private fun vetorDaCena(recorte: Bitmap): Pair<FloatArray, Double> = tensor(recorte, MEDIA, DESVIO).use { entrada ->
+        cena.correr(mapOf("pixel_values" to entrada)).use { r ->
+            val buffer = (r.get("image_embeds").get() as OnnxTensor).floatBuffer
+            val e = FloatArray(buffer.remaining()).also { buffer.get(it) }
+            e to sqrt(e.sumOf { (it * it).toDouble() })
+        }
+    }
+
+    /** Segunda conferência de lixo e entulho: olha de perto as maiores manchas e tira as que não parecem nada. */
+    private fun conferir(img: Bitmap, manchas: List<Mancha>): List<Mancha> {
+        val alto = min(img.height, img.width)
+        val topo = img.height - alto
+        return manchas.filter { !it.suja } + manchas.filter { it.suja }.take(CONFERIDAS).filter { m ->
+            val (x, y, l, a) = m.caixa
+            val lado = max(l * img.width, a * alto) * FOLGA_MANCHA
+            val cx = (x + l / 2) * img.width
+            val cy = topo + (y + a / 2) * alto
+            val r = Rect(
+                max(0, floor(cx - lado / 2).toInt()), max(topo, floor(cy - lado / 2).toInt()),
+                min(img.width, ceil(cx + lado / 2).toInt()), min(img.height, ceil(cy + lado / 2).toInt()),
+            )
+            val recorte = Bitmap.createScaledBitmap(Bitmap.createBitmap(img, r.left, r.top, r.width(), r.height()), LADO_CENA, LADO_CENA, true)
+            val (e, norma) = vetorDaCena(recorte)
+            chanceNaCena(e, norma, "nada") < NADA
+        }
+    }
+
+    /** Uma caixa [x, y, largura, altura] do quadrado de baixo, na foto. */
+    private fun naFoto(c: DoubleArray, k: Float): RectF {
+        val y = 1 - k + c[1].toFloat() * k
+        return RectF(c[0].toFloat(), y, (c[0] + c[2]).toFloat(), y + c[3].toFloat() * k)
+    }
+
+    /** Manchas em achados, com o contorno de cada tipo. */
+    private fun emAchados(img: Bitmap, manchas: List<Mancha>): List<Achado> {
+        val alto = min(img.height, img.width)
+        return juntarManchas(manchas).map { o ->
+            val caixas = o.caixas.map { naFoto(it, alto / img.height.toFloat()) }
+            Achado(o.tipo, o.conf, caixas[0], caixas.drop(1), marca = desenharMarca(img, listOf(Parte(Rect(0, img.height - alto, img.width, img.height), o.mapa!!, G))))
+        }
+    }
+
+    /**
+     * A cena inteira acusa lixo ou entulho até em areia de obra: só vale o que o modelo de contorno também enxerga, mesmo
+     * fraco. [d], [manchas] e [vistos]: o que ele já respondeu, leu e entregou nesta foto.
+     */
+    private fun olharCena(img: Bitmap, p: FloatArray, d: FloatArray, manchas: List<Mancha>, vistos: List<Achado>): List<Achado> {
+        fun sujo(a: Achado) = a.tipo == "lixo" || a.tipo == "entulho"
+        val achados = classificarCena(img)
+        val suspeito = achados.find(::sujo)?.takeIf { manchas.none { it.suja } }
+        val fracas = suspeito?.let { emAchados(img, conferir(img, confirmarCena(d, p, it.tipo, it.conf))) }.orEmpty()
+        return (fracas + achados.filter { a -> !sujo(a) && vistos.none { it.tipo == a.tipo } }).map { it.copy(daCena = true) }
+    }
+
+    /** Pichação e grafite, com contorno. O desenho da placa, a bicicleta e a tatuagem ficam de fora. */
+    private fun acharPichacao(img: Bitmap, chao: Bitmap): Achado? {
+        val k = min(1.0, img.width / img.height.toDouble())
+        val baixo = rodar(pichacao, chao, "pichacao")
+        val q = if (k < 1) juntarQuadrados(rodar(pichacao, quadrado(img, 0), "pichacao"), baixo, k) else baixo
+        if (!talvezPichacao(q, k)) return null
+        val tela = Bitmap.createBitmap(LADO, LADO, Bitmap.Config.ARGB_8888)
+        Canvas(tela).drawBitmap(img, null, Rect(0, 0, LADO, LADO), suave)
+        val proibidas = tensor(tela, ZERO, UM).use { entrada ->
+            fun caixasDe(modelo: OrtSession, saida: String, minima: Float) = modelo.correr(mapOf("images" to entrada)).use { r ->
+                val notas = (r.get(saida).get() as OnnxTensor).floatBuffer
+                val caixas = (r.get("caixas").get() as OnnxTensor).floatBuffer
+                val n = caixas.remaining() / 4
+                val porCaixa = notas.remaining() / n
+                (0 until n).filter { i -> (0 until porCaixa).any { notas.get(i * porCaixa + it) >= minima } }.map { i ->
+                    val (cx, cy, w, h) = List(4) { caixas.get(i * 4 + it).toDouble() }
+                    doubleArrayOf(cx - w / 2, cy - h / 2, w, h)
+                }
             }
+            caixasDe(veiculo, "outros", LIMIAR_TRAVA) + caixasDe(placa, "notas", LIMIAR_PLACA)
+        }
+        return lerPichacao(q, proibidas, k)?.let { o ->
+            val caixas = o.caixas.map { naFoto(it, 1f) }
+            Achado(o.tipo, o.conf, caixas[0], caixas.drop(1), marca = desenharMarca(img, listOf(Parte(Rect(0, 0, img.width, img.height), o.mapa!!, G))))
         }
     }
 
@@ -218,10 +321,7 @@ class Ia(context: Context) : AutoCloseable {
     private fun acharPinturas(img: Bitmap, p: FloatArray): List<Achado> {
         val k = min(img.height, img.width) / img.height.toFloat()
         return lerPinturas(p).map { o ->
-            val caixas = o.caixas.map { c ->
-                val y = 1 - k + c[1].toFloat() * k
-                RectF(c[0].toFloat(), y, (c[0] + c[2]).toFloat(), y + c[3].toFloat() * k)
-            }
+            val caixas = o.caixas.map { naFoto(it, k) }
             val marca = o.mapa?.let { desenharMarca(img, listOf(Parte(Rect(0, img.height - min(img.height, img.width), img.width, img.height), it, G))) }
             Achado(o.tipo, o.conf, caixas[0], caixas.drop(1), marca = marca, detalhe = o.detalhe)
         }
@@ -233,14 +333,8 @@ class Ia(context: Context) : AutoCloseable {
         var soma = 0.0
         for (x in listOf(0, (img.width - m) / 2, img.width - m)) {
             val recorte = Bitmap.createScaledBitmap(Bitmap.createBitmap(img, x, img.height - m, m, m), LADO_CENA, LADO_CENA, true)
-            tensor(recorte, MEDIA, DESVIO).use { entrada ->
-                cena.run(mapOf("pixel_values" to entrada)).use { r ->
-                    val buffer = (r.get("image_embeds").get() as OnnxTensor).floatBuffer
-                    val e = FloatArray(buffer.remaining()).also { buffer.get(it) }
-                    val norma = sqrt(e.sumOf { (it * it).toDouble() })
-                    soma += probabilidades(e, norma, pedra.frases + naoPedra).take(pedra.frases.size).sum()
-                }
-            }
+            val (e, norma) = vetorDaCena(recorte)
+            soma += probabilidades(e, norma, pedra.frases + naoPedra).take(pedra.frases.size).sum()
         }
         return soma / 3 >= pedra.corte
     }
@@ -271,7 +365,7 @@ class Ia(context: Context) : AutoCloseable {
         val tela = Bitmap.createBitmap(LADO, LADO, Bitmap.Config.ARGB_8888)
         Canvas(tela).drawBitmap(img, Rect(0, topo, img.width, img.height), Rect(0, 0, LADO, LADO), suave)
         tensor(tela, ZERO, UM).use { entrada ->
-            sessao.run(mapOf("images" to entrada)).use { r ->
+            sessao.correr(mapOf("images" to entrada)).use { r ->
                 val notas = (r.get("notas").get() as OnnxTensor).floatBuffer // [1, n, classes]
                 val caixas = (r.get("caixas").get() as OnnxTensor).floatBuffer
                 val classes = d.tipos.size
@@ -359,7 +453,7 @@ class Ia(context: Context) : AutoCloseable {
     private fun segmentar(sessao: OrtSession, rgb: FloatArray): FloatArray {
         val lado = N.toLong()
         return OnnxTensor.createTensor(ambiente, FloatBuffer.wrap(rgb), longArrayOf(1, 3, lado, lado)).use { entrada ->
-            sessao.run(mapOf("images" to entrada)).use { r ->
+            sessao.correr(mapOf("images" to entrada)).use { r ->
                 val buffer = (r.get("area").get() as OnnxTensor).floatBuffer
                 FloatArray(buffer.remaining()).also { buffer.get(it) }
             }
@@ -408,7 +502,7 @@ class Ia(context: Context) : AutoCloseable {
         val recorte = Bitmap.createBitmap(LADO_RECORTE, LADO_RECORTE, Bitmap.Config.ARGB_8888)
         Canvas(recorte).drawBitmap(img, Rect(x1, y1, x2, y2), Rect(0, 0, LADO_RECORTE, LADO_RECORTE), suave)
         return tensor(recorte, ZERO, UM).use { entrada ->
-            sessao.run(mapOf("images" to entrada)).use { r -> (r.get("dano").get() as OnnxTensor).floatBuffer.get(0) }
+            sessao.correr(mapOf("images" to entrada)).use { r -> (r.get("dano").get() as OnnxTensor).floatBuffer.get(0) }
         }
     }
 
@@ -417,7 +511,7 @@ class Ia(context: Context) : AutoCloseable {
         val tela = Bitmap.createBitmap(LADO, LADO, Bitmap.Config.ARGB_8888)
         Canvas(tela).drawBitmap(img, null, Rect(0, 0, LADO, LADO), suave)
         val candidatas = tensor(tela, ZERO, UM).use { entrada ->
-            placa.run(mapOf("images" to entrada)).use { r ->
+            placa.correr(mapOf("images" to entrada)).use { r ->
                 val notas = (r.get("notas").get() as OnnxTensor).floatBuffer
                 val caixas = (r.get("caixas").get() as OnnxTensor).floatBuffer
                 (0 until notas.remaining()).filter { notas.get(it) >= LIMIAR_PLACA }
@@ -459,22 +553,16 @@ class Ia(context: Context) : AutoCloseable {
         val dosNovos = HashMap<String, Double>()
         var entulhado = 0.0
         for (recorte in recortes(img)) {
-            tensor(recorte, MEDIA, DESVIO).use { entrada ->
-                cena.run(mapOf("pixel_values" to entrada)).use { r ->
-                    val buffer = (r.get("image_embeds").get() as OnnxTensor).floatBuffer
-                    val e = FloatArray(buffer.remaining()).also { buffer.get(it) }
-                    val norma = sqrt(e.sumOf { (it * it).toDouble() })
-                    entulhado = max(entulhado, chanceDeEntulho(e, norma))
-                    val p = probabilidades(e, norma, frases)
-                    val soma = HashMap<String, Double>()
-                    p.forEachIndexed { i, v -> soma.merge(classes[i], v, Double::plus) }
-                    soma.forEach { (k, v) -> melhor.merge(k, v) { a, b -> max(a, b) } }
-                    // cada tipo novo disputa sozinho com as frases de sempre, sem mudar o resultado acima
-                    for (t in novos) {
-                        val v = probabilidades(e, norma, t.frases + frases + normais).take(t.frases.size).sum()
-                        dosNovos.merge(t.tipo, v) { a, b -> max(a, b) }
-                    }
-                }
+            val (e, norma) = vetorDaCena(recorte)
+            entulhado = max(entulhado, chanceNaCena(e, norma, "entulho"))
+            val p = probabilidades(e, norma, frases)
+            val soma = HashMap<String, Double>()
+            p.forEachIndexed { i, v -> soma.merge(classes[i], v, Double::plus) }
+            soma.forEach { (k, v) -> melhor.merge(k, v) { a, b -> max(a, b) } }
+            // cada tipo novo disputa sozinho com as frases de sempre, sem mudar o resultado acima
+            for (t in novos) {
+                val v = probabilidades(e, norma, t.frases + frases + normais).take(t.frases.size).sum()
+                dosNovos.merge(t.tipo, v) { a, b -> max(a, b) }
             }
         }
         melhor.remove("nada")
@@ -488,14 +576,15 @@ class Ia(context: Context) : AutoCloseable {
 
     override fun close() {
         vias.close()
-        cidade.close()
+        pichacao.close()
         cena.close()
         faixa.close()
         placa.close()
         estadoPlaca.close()
         areaFaixa.close()
         estadoFaixa.close()
-        entulho.close()
+        descarte.close()
+        veiculoAberto?.close()
         pintura.close()
         areaDano.close()
         opcoes.close()
